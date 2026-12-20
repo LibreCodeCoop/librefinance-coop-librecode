@@ -37,7 +37,7 @@ $contacts = $state['contacts'];
 // The app's model replaces the module's own, and its screens are listed.
 $t->checkModule('capabilities list the app\'s settings screens', $a, $module, 'GET', $base . '/capabilities', null, 200,
 	static fn (array $v): bool => ($v['models'] ?? null) === ['revenue_distribution', 'valued_entries']
-		&& ($v['settings'] ?? null) === [['key' => 'librecode', 'capabilities' => ['overrides', 'sector_contacts']]]);
+		&& in_array(['key' => 'librecode', 'capabilities' => ['overrides', 'sector_contacts']], $v['settings'] ?? [], true));
 $registered = \OCP\Server::get(ProviderRegistry::class)->model('revenue_distribution');
 $t->record('the registered revenue model is the app\'s', $registered instanceof RevenueDistributionModel
 	&& \OCP\Server::get(ProviderRegistry::class)->revenueFromApp(), 'registry');

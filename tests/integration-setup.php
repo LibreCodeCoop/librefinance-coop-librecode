@@ -45,9 +45,9 @@ $space = $t->check('create synthetic cooperative workspace', $a, 'POST', '/space
 	['name' => 'Synthetic LibreCode model ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
 $base = '/spaces/' . (int)$space['id'];
 $t->check('enable cooperative production', $a, 'PUT', $base . '/modules/' . $module, ['enabled' => true], 200);
-$t->checkModule('without the app the module offers its own revenue model and no settings screens', $a, $module, 'GET',
+$t->checkModule('without the app the module offers its own revenue model and none of its screens', $a, $module, 'GET',
 	$base . '/capabilities', null, 200,
-	static fn (array $v): bool => ($v['models'] ?? null) === ['revenue_distribution', 'valued_entries'] && ($v['settings'] ?? null) === []);
+	static fn (array $v): bool => ($v['models'] ?? null) === ['revenue_distribution', 'valued_entries'] && !in_array('librecode', array_column($v['settings'] ?? [], 'key'), true));
 
 $contact = static fn (string $name, string $kind) => (int)($t->check('create synthetic ' . $name . ' contact', $a, 'POST',
 	$base . '/contacts', ['name' => 'Synthetic ' . $name . ' ' . $tag, 'kind' => $kind], 201)['id'] ?? 0);

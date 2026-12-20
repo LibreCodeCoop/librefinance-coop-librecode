@@ -33,8 +33,9 @@ enabled in the workspace and the manager role). See `openapi.json`.
 | `GET`/`PUT`/`DELETE /api/spaces/{spaceId}/sector-contacts` | Contact of each (tax id, sector) of a public customer |
 
 Runs are calculated, approved and published with the module's routes. An
-override or a sector contact of an entry an approved run read, or of a
-revenue month an approved run closed, is refused (`409 competence_closed`).
+override of an entry an approved run read, or of a revenue month an approved
+run closed, is refused (`409 competence_closed`). Sector contacts are not
+checked against approved runs: a change only affects runs calculated after it.
 
 ## Taking over from the module
 

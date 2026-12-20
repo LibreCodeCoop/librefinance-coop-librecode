@@ -7,7 +7,7 @@
     "php": ">=8.3 <8.6"
   },
   "require-dev": {
-    "librecodecoop/librefinance-cooperative-production": "dev-feat/librecode-external",
+    "librecodecoop/librefinance-cooperative-production": "dev-main",
     "phpunit/phpunit": "^11.5"
   },
   "repositories": [

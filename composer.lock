@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "6cc4106ecc3e4a167d60640f086e8f03",
+    "content-hash": "730b42078906eff26fde4af4eb6e7753",
     "packages": [],
     "packages-dev": [
         {
@@ -65,16 +65,16 @@
         },
         {
             "name": "librecodecoop/librefinance-cooperative-production",
-            "version": "dev-feat/librecode-external",
+            "version": "dev-main",
             "source": {
                 "type": "git",
                 "url": "https://github.com/LibreCodeCoop/librefinance-cooperative-production.git",
-                "reference": "59c089ec40112067811b3f86a482e53af781fee8"
+                "reference": "6b24970bd59b86af122fcb3fae806054965a4718"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/LibreCodeCoop/librefinance-cooperative-production/zipball/59c089ec40112067811b3f86a482e53af781fee8",
-                "reference": "59c089ec40112067811b3f86a482e53af781fee8",
+                "url": "https://api.github.com/repos/LibreCodeCoop/librefinance-cooperative-production/zipball/6b24970bd59b86af122fcb3fae806054965a4718",
+                "reference": "6b24970bd59b86af122fcb3fae806054965a4718",
                 "shasum": ""
             },
             "require": {
@@ -85,6 +85,7 @@
             "require-dev": {
                 "phpunit/phpunit": "^11.5"
             },
+            "default-branch": true,
             "type": "project",
             "autoload": {
                 "psr-4": {
@@ -115,10 +116,10 @@
             ],
             "description": "Cooperative production calculation and member withdrawals for LibreFinance.",
             "support": {
-                "source": "https://github.com/LibreCodeCoop/librefinance-cooperative-production/tree/feat/librecode-external",
+                "source": "https://github.com/LibreCodeCoop/librefinance-cooperative-production/tree/main",
                 "issues": "https://github.com/LibreCodeCoop/librefinance-cooperative-production/issues"
             },
-            "time": "2026-12-20T22:10:58+00:00"
+            "time": "2026-12-20T22:58:33+00:00"
         },
         {
             "name": "myclabs/deep-copy",

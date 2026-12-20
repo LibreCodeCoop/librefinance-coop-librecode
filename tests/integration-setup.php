@@ -119,11 +119,14 @@ $june = $t->checkModule('the module calculates June', $a, $module, 'POST', $base
 $t->checkModule('approve June', $a, $module, 'POST', '/spaces/' . (int)$space['id'] . '/runs/' . (int)($june['run']['id'] ?? 0)
 	. '/approve', [], 200, static fn (array $v): bool => ($v['run']['status'] ?? null) === 'approved');
 
-// September 2026, paid in October: one override with a discount, a calculated run left open.
+// September 2026, paid in October: an override with a discount, another naming the customer, a calculated run left open.
 $t->checkModule('hours of September', $a, $module, 'POST', $hours . '/2026-09/csv',
 	['csv' => "member_id,customer_contact_id,competence,seconds\n$memberId,$cA,2026-09,288000\n"
-		. "$cnpjMemberId,$cA,2026-09,144000\n"], 201);
+		. "$cnpjMemberId,$cA,2026-09,144000\n$cnpjMemberId,$north,2026-09,72000\n$memberId,$internal,2026-09,36000\n"], 201);
 $october = $journal('october receipt of customer A', '2026-10-09', $chart['1000'], $chart['4000'], 1500000, $income);
+$octoberNorth = $journal('october receipt of the north customer', '2026-10-10', $chart['1000'], $chart['4000'], 900000, $income);
+$t->checkModule('module override: customer of the second October receipt', $a, $module, 'PUT', $base . '/overrides',
+	['entityKind' => 'event', 'entityKey' => 'journal:' . $octoberNorth, 'customerContactId' => $north], 200);
 $journal('october internal expense', '2026-10-13', $chart['5000'], $chart['1000'], 200000, $intExp);
 $t->checkModule('module override: customer and discount of the October receipt', $a, $module, 'PUT', $base . '/overrides',
 	['entityKind' => 'event', 'entityKey' => 'journal:' . $october, 'customerContactId' => $cA, 'discountPercent' => '10'], 200);
@@ -131,7 +134,7 @@ $september = $t->checkModule('the module calculates September', $a, $module, 'PO
 	static fn (array $v): bool => ($v['run']['status'] ?? null) === 'calculated' && count($v['members'] ?? []) === 2);
 
 $overrides = $t->checkModule('module overrides', $a, $module, 'GET', $base . '/overrides', null, 200,
-	static fn (array $v): bool => count($v['overrides'] ?? []) === 3);
+	static fn (array $v): bool => count($v['overrides'] ?? []) === 4);
 $sectorContacts = $t->checkModule('module sector contacts', $a, $module, 'GET', $base . '/settings/sector-contacts', null, 200,
 	static fn (array $v): bool => count($v['sectorContacts'] ?? []) === 1);
 $runOf = static fn (array $run): array => ['id' => (int)($run['run']['id'] ?? 0), 'inputHash' => (string)($run['run']['inputHash'] ?? '')];

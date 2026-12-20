@@ -53,6 +53,8 @@ $t->checkModule('sector contacts copied', $a, $app, 'GET', $base . '/sector-cont
 	static fn (array $v): bool => ($v['sectorContacts'] ?? null) === $state['sectorContacts']);
 
 // The app's model reads the same inputs and calculates the same results as the module's own.
+// A script has no request: act as the workspace's manager, as the app's routes do after the gate.
+\OCP\Server::get(\OCP\IUserSession::class)->setUser(\OCP\Server::get(\OCP\IUserManager::class)->get($a));
 $context = \OCP\Server::get(ProductionContexts::class)->of($spaceId);
 $ours = \OCP\Server::get(RevenueDistributionModel::class);
 $theirs = \OCP\Server::get(ModuleRevenueModel::class);
@@ -92,7 +94,7 @@ $t->checkModule('the module refuses to remove a sector contact', $a, $module, 'D
 $t->checkModule('the module still lists its sector contacts', $a, $module, 'GET', $base . '/settings/sector-contacts', null, 200,
 	static fn (array $v): bool => ($v['sectorContacts'] ?? null) === $state['sectorContacts']);
 $t->checkModule('the module still lists its overrides', $a, $module, 'GET', $base . '/overrides', null, 200,
-	static fn (array $v): bool => count($v['overrides'] ?? []) === 3);
+	static fn (array $v): bool => count($v['overrides'] ?? []) === 4);
 
 // The app's own routes, read by the module's runs.
 $t->checkModule('an override of an entry the approved June run read is refused', $a, $app, 'PUT', $base . '/overrides',
@@ -162,7 +164,7 @@ $t->checkModule('the app\'s overrides before copying again', $a, $app, 'DELETE',
 \OCP\Server::get(CopyFromProductionModule::class)->run($output);
 $t->checkModule('copying again keeps the app\'s overrides', $a, $app, 'GET', $base . '/overrides', null, 200,
 	static fn (array $v): bool => array_column($v['overrides'] ?? [], 'id') === array_column($copied['overrides'] ?? [], 'id')
-		&& ($v['overrides'][2]['discountPercent'] ?? null) === '10');
+		&& (array_column($v['overrides'] ?? [], 'discountPercent', 'entityKey')['journal:' . $journals['october']] ?? null) === '10');
 
 // Access: the module's gate (manager role, module enabled, workspace member).
 $t->checkModule('unknown workspace', $a, $app, 'GET', '/spaces/99999999/overrides', null, 404);

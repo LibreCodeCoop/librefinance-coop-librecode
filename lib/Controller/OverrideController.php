@@ -9,7 +9,7 @@ namespace OCA\LibreFinanceCoopLibreCode\Controller;
 
 use OCA\LibreFinanceCoopLibreCode\ResponseDefinitions;
 use OCA\LibreFinanceCoopLibreCode\Service\OverrideService;
-use OCA\LibreFinanceCoopLibreCode\PublicAPI\ProductionGate;
+use OCA\LibreFinanceCooperativeProduction\PublicAPI\ProductionGate;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;

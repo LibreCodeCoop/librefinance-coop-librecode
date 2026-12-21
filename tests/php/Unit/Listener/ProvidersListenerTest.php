@@ -9,13 +9,12 @@ namespace OCA\LibreFinanceCoopLibreCode\Tests\Unit\Listener;
 
 use OCA\LibreFinanceCoopLibreCode\Listener\ProvidersListener;
 use OCA\LibreFinanceCoopLibreCode\Model\RevenueDistributionModel;
+use OCA\LibreFinanceCoopLibreCode\Policy\LegacyTimeTrackerPolicy;
 use OCA\LibreFinanceCoopLibreCode\Settings\LibreCodeSettings;
 use OCA\LibreFinanceCooperativeProduction\Listener\ProductionProvidersListener;
 use OCA\LibreFinanceCooperativeProduction\PublicAPI\ProductionModel;
 use OCA\LibreFinanceCooperativeProduction\PublicAPI\RegisterProductionProvidersEvent;
 use OCA\LibreFinanceCooperativeProduction\Service\Hours\CsvHoursSource;
-use OCA\LibreFinanceCooperativeProduction\Service\Hours\KimaiHoursSource;
-use OCA\LibreFinanceCooperativeProduction\Service\Production\Model\RevenueDistributionModel as ModuleRevenueModel;
 use OCA\LibreFinanceCooperativeProduction\Service\Production\Model\ValuedEntriesModel;
 use OCA\LibreFinanceCooperativeProduction\Service\Production\ProductionEntryService;
 use OCA\LibreFinanceCooperativeProduction\Service\Production\ProviderRegistry;
@@ -28,7 +27,7 @@ final class ProvidersListenerTest extends TestCase {
 		return (new \ReflectionClass($class))->newInstanceWithoutConstructor();
 	}
 
-	public function testItsModelReplacesTheModulesOwnAndItsScreensAreListed(): void {
+	public function testItsModelScreensAndTimeTrackerPolicyAreRegistered(): void {
 		$model = self::bare(RevenueDistributionModel::class);
 		$listener = new ProvidersListener($model, new LibreCodeSettings());
 		$dispatcher = new class($listener) implements IEventDispatcher {
@@ -39,21 +38,20 @@ final class ProvidersListenerTest extends TestCase {
 				$this->listener->handle($event);
 			}
 		};
-		$module = self::bare(ModuleRevenueModel::class);
 		$valued = new ValuedEntriesModel(self::bare(ProductionEntryService::class));
-		$registry = new ProviderRegistry($dispatcher, new ProductionProvidersListener($module, $valued,
-			self::bare(CsvHoursSource::class), self::bare(KimaiHoursSource::class)));
+		$registry = new ProviderRegistry($dispatcher, new ProductionProvidersListener($valued,
+			self::bare(CsvHoursSource::class)));
 		self::assertSame($model, $registry->model('revenue_distribution'));
 		self::assertSame($valued, $registry->model('valued_entries'));
-		self::assertTrue($registry->revenueFromApp());
 		self::assertSame(['librecode'], array_keys($registry->settingsContributions()));
 		self::assertSame(['overrides', 'sector_contacts'], $registry->settingsContributions()['librecode']->capabilities(7));
+		self::assertInstanceOf(LegacyTimeTrackerPolicy::class, $registry->timeTrackerPolicy());
 	}
 
 	public function testTheModelKeepsTheModulesIdsAndContract(): void {
+		// The ids and kernel version the module's own model had: the stored runs keep their hashes.
 		$model = self::bare(RevenueDistributionModel::class);
-		$module = self::bare(ModuleRevenueModel::class);
-		self::assertSame([$module->id(), $module->kernelVersion(), ProductionModel::CONTRACT_VERSION],
+		self::assertSame(['revenue_distribution', 'lfcp-kernel-1', ProductionModel::CONTRACT_VERSION],
 			[$model->id(), $model->kernelVersion(), $model->contractVersion()]);
 	}
 
@@ -63,5 +61,6 @@ final class ProvidersListenerTest extends TestCase {
 		$event = new RegisterProductionProvidersEvent();
 		$listener->handle($event);
 		self::assertSame(['revenue_distribution'], array_keys($event->models()));
+		self::assertInstanceOf(LegacyTimeTrackerPolicy::class, $event->timeTrackerPolicy());
 	}
 }

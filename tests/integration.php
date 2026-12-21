@@ -16,9 +16,6 @@ use LibreFinance\Tests\Integration\TestHarness;
 use OCA\LibreFinanceCoopLibreCode\Migration\CopyFromProductionModule;
 use OCA\LibreFinanceCoopLibreCode\Model\RevenueDistributionModel;
 use OCA\LibreFinanceCooperativeProduction\PublicAPI\ProductionContexts;
-use OCA\LibreFinanceCooperativeProduction\PublicAPI\ProductionInput;
-use OCA\LibreFinanceCooperativeProduction\PublicAPI\ProductionOutcome;
-use OCA\LibreFinanceCooperativeProduction\Service\Production\Model\RevenueDistributionModel as ModuleRevenueModel;
 use OCA\LibreFinanceCooperativeProduction\Service\Production\ProviderRegistry;
 use OCP\Migration\IOutput;
 
@@ -39,8 +36,7 @@ $t->checkModule('capabilities list the app\'s settings screens', $a, $module, 'G
 	static fn (array $v): bool => ($v['models'] ?? null) === ['revenue_distribution', 'valued_entries']
 		&& in_array(['key' => 'librecode', 'capabilities' => ['overrides', 'sector_contacts']], $v['settings'] ?? [], true));
 $registered = \OCP\Server::get(ProviderRegistry::class)->model('revenue_distribution');
-$t->record('the registered revenue model is the app\'s', $registered instanceof RevenueDistributionModel
-	&& \OCP\Server::get(ProviderRegistry::class)->revenueFromApp(), 'registry');
+$t->record('the registered revenue model is the app\'s', $registered instanceof RevenueDistributionModel, 'registry');
 
 // What enabling the app copied from the module, in the module's order.
 $withoutId = static fn (array $rows): array => array_map(static function (array $r): array {
@@ -52,27 +48,16 @@ $copied = $t->checkModule('overrides copied', $a, $app, 'GET', $base . '/overrid
 $t->checkModule('sector contacts copied', $a, $app, 'GET', $base . '/sector-contacts', null, 200,
 	static fn (array $v): bool => ($v['sectorContacts'] ?? null) === $state['sectorContacts']);
 
-// The app's model reads the same inputs and calculates the same results as the module's own.
+// The app's model assembles every pinned competence without blockers, with its own approval digest.
 // A script has no request: act as the workspace's manager, as the app's routes do after the gate.
 \OCP\Server::get(\OCP\IUserSession::class)->setUser(\OCP\Server::get(\OCP\IUserManager::class)->get($a));
 $context = \OCP\Server::get(ProductionContexts::class)->of($spaceId);
 $ours = \OCP\Server::get(RevenueDistributionModel::class);
-$theirs = \OCP\Server::get(ModuleRevenueModel::class);
-$inputOf = static fn (ProductionInput $i): string => json_encode([$i->revenueCompetence, $i->lines, $i->blockers,
-	$i->warnings, $i->members, $i->hashHead, $i->deductions, $i->hashTail, $i->approvalDigest, $i->payload],
-	JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-$outcomeOf = static fn (ProductionOutcome $o): string => json_encode([$o->members, $o->memory, $o->memoryAfter,
-	$o->deductionTotals, $o->lineDetails], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
 foreach (array_keys($runs) as $competence) {
 	$mine = $ours->assemble($context, $competence);
-	$moduleInput = $theirs->assemble($context, $competence);
-	$t->record('the app assembles ' . $competence . ' as the module did', $mine->blockers === []
-		&& $inputOf($mine) === $inputOf($moduleInput) && $ours->kernelVersion() === $theirs->kernelVersion(), 'model');
-	$t->record('the app calculates ' . $competence . ' as the module did',
-		$outcomeOf($ours->calculate($context, $mine)) === $outcomeOf($theirs->calculate($context, $moduleInput)), 'model');
-	$t->record('the approval digest of ' . $competence . ' is the module\'s',
-		$ours->approvalDigest($context, $competence) === $theirs->approvalDigest($context, $competence)
-		&& $ours->approvalDigest($context, $competence) === $mine->approvalDigest, 'model');
+	$t->record('the app assembles ' . $competence . ' without blockers', $mine->blockers === [], 'model');
+	$t->record('the approval digest of ' . $competence . ' is the assembled one',
+		$ours->approvalDigest($context, $competence) === $mine->approvalDigest, 'model');
 }
 // Through the module's runs: the same inputs hash the same, so the stored runs are returned unchanged.
 foreach ($runs as $competence => $run) {
@@ -81,20 +66,12 @@ foreach ($runs as $competence => $run) {
 		static fn (array $v): bool => ($v['run']['id'] ?? null) === $run['id'] && ($v['run']['inputHash'] ?? null) === $run['inputHash']);
 }
 
-// The module leaves these inputs to the app; it still reads its own rows.
-$managed = static fn (array $v): bool => ($v['error'] ?? null) === 'librecode_managed_by_app';
-$t->checkModule('the module refuses to save an override', $a, $module, 'PUT', $base . '/overrides',
-	['entityKind' => 'event', 'entityKey' => 'journal:' . $journals['october'], 'discountPercent' => '1'], 409, $managed);
-$t->checkModule('the module refuses to remove an override', $a, $module, 'DELETE',
-	$base . '/overrides/' . (int)($state['overrides'][0]['id'] ?? 0), null, 409, $managed);
-$t->checkModule('the module refuses to change sector contacts', $a, $module, 'PUT', $base . '/settings/sector-contacts',
-	['sectorContacts' => []], 409, $managed);
-$t->checkModule('the module refuses to remove a sector contact', $a, $module, 'DELETE',
-	$base . '/settings/sector-contacts?taxId=' . $state['publicTax'] . '&sector=' . rawurlencode('synthetic north'), null, 409, $managed);
-$t->checkModule('the module still lists its sector contacts', $a, $module, 'GET', $base . '/settings/sector-contacts', null, 200,
-	static fn (array $v): bool => ($v['sectorContacts'] ?? null) === $state['sectorContacts']);
-$t->checkModule('the module still lists its overrides', $a, $module, 'GET', $base . '/overrides', null, 200,
-	static fn (array $v): bool => count($v['overrides'] ?? []) === 4);
+// The module no longer offers these routes: they are the app's.
+$gone = static fn (): bool => true;
+$t->checkModule('the module has no route to save an override', $a, $module, 'PUT', $base . '/overrides',
+	['entityKind' => 'event', 'entityKey' => 'journal:' . $journals['october'], 'discountPercent' => '1'], 404, $gone);
+$t->checkModule('the module has no route to list overrides', $a, $module, 'GET', $base . '/overrides', null, 404, $gone);
+$t->checkModule('the module has no route for sector contacts', $a, $module, 'GET', $base . '/settings/sector-contacts', null, 404, $gone);
 
 // The app's own routes, read by the module's runs.
 $t->checkModule('an override of an entry the approved June run read is refused', $a, $app, 'PUT', $base . '/overrides',

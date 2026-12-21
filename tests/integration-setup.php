@@ -5,9 +5,10 @@
  */
 declare(strict_types=1);
 // Installed-Nextcloud suite, first part: run from apps/librefinance_coop_librecode with LibreFinance and
-// the cooperative production module installed and THIS APP NOT YET ENABLED. The module calculates two
+// the cooperative production module 0.8 installed and THIS APP NOT YET ENABLED. The module calculates
 // revenue distribution runs with its own model, overrides and sector contacts (as before this app
-// existed); tests/integration.php then checks that the app's model keeps their hashes and results.
+// existed); after upgrading the module to 0.9 and enabling the app, tests/integration.php checks that
+// the app's model keeps their hashes and results.
 // Synthetic data only.
 if (!defined('OC_CONSOLE')) {
 	define('OC_CONSOLE', 1);

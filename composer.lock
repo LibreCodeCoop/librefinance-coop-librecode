@@ -69,12 +69,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/LibreCodeCoop/librefinance-cooperative-production.git",
-                "reference": "6b24970bd59b86af122fcb3fae806054965a4718"
+                "reference": "bfbcb764d260dccc8e75287fa290ff4291dc1dd5"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/LibreCodeCoop/librefinance-cooperative-production/zipball/6b24970bd59b86af122fcb3fae806054965a4718",
-                "reference": "6b24970bd59b86af122fcb3fae806054965a4718",
+                "url": "https://api.github.com/repos/LibreCodeCoop/librefinance-cooperative-production/zipball/bfbcb764d260dccc8e75287fa290ff4291dc1dd5",
+                "reference": "bfbcb764d260dccc8e75287fa290ff4291dc1dd5",
                 "shasum": ""
             },
             "require": {
@@ -119,7 +119,7 @@
                 "source": "https://github.com/LibreCodeCoop/librefinance-cooperative-production/tree/main",
                 "issues": "https://github.com/LibreCodeCoop/librefinance-cooperative-production/issues"
             },
-            "time": "2026-12-20T22:58:33+00:00"
+            "time": "2026-12-21T00:42:03+00:00"
         },
         {
             "name": "myclabs/deep-copy",

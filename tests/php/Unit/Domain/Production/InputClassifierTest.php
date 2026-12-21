@@ -596,4 +596,38 @@ final class InputClassifierTest extends TestCase {
 		// The face value travels with the line for the appropriation check at approval.
 		self::assertSame([100000, 100000], array_column($result['lines'], 'faceCents'));
 	}
+
+	public function testAPaidAtFaceBillAndItsUnlinkedJournalBlockUntilResolved(): void {
+		// Imported member advance 'paid' without payment rows (counted at face) and its bank movement imported
+		// as a standalone journal naming the same member: the same money, deducted twice unless the manager
+		// decides (the module's MemberDeductions then deducts it once or twice, by the same treatment).
+		$discountRoot = 40;
+		$advance = 42;
+		$member = 500;
+		$categories = self::categories() + [$discountRoot => ['kind' => 'expense', 'parentId' => null],
+			$advance => ['kind' => 'expense', 'parentId' => null]];
+		$bill = self::document(81, 'bill', $advance, '2026-04-10', 5000, 0, 'paid', 0, 0, $member);
+		$journal = self::event('journal:82', '2026-04-11', 'out', 5000, null, $advance);
+		$override = static fn (?string $treatment, ?int $contact = null): array => ['competence' => null,
+			'discountPercent' => null, 'treatment' => $treatment, 'customerContactId' => $contact];
+		$classify = static fn (array $overrides, array $roots): array => (new InputClassifier())->classify(self::MONTH,
+			[$journal], [], [$bill], $categories, $roots, $overrides, []);
+		$roots = self::roots() + ['liquidDiscount' => [$discountRoot], 'memberAdvance' => [$advance]];
+		$named = ['event:journal:82' => $override(null, $member)];
+
+		self::assertSame([['code' => 'possible_duplicate_cash', 'reference' => 'document:81|journal:82']],
+			$classify($named, $roots)['blockers']);
+		// Without the deduction roles nothing changes for the classifier.
+		self::assertSame([], $classify($named, self::roots())['blockers']);
+		// 'ignore' on either side: no blocker.
+		foreach ([['event:journal:82' => $override('ignore', $member)],
+			$named + ['document:81' => $override('ignore')]] as $ignored) {
+			self::assertSame([], $classify($ignored, $roots)['blockers']);
+		}
+		// 'distinct': both are distinct money, the pairing is acknowledged.
+		$acknowledged = $classify(['event:journal:82' => $override('distinct', $member)], $roots);
+		self::assertSame([], $acknowledged['blockers']);
+		self::assertSame([['code' => 'duplicate_cash_acknowledged', 'reference' => 'document:81|journal:82']],
+			$acknowledged['warnings']);
+	}
 }

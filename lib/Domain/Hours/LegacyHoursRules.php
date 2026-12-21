@@ -44,7 +44,7 @@ final class LegacyHoursRules {
 	 */
 	public static function isActiveInMonth(array $project, string $competence): bool {
 		$first = $competence . '-01';
-		$last = date('Y-m-t', (int)strtotime($first . 'T12:00:00Z'));
+		$last = (new \DateTimeImmutable($first, new \DateTimeZone('UTC')))->format('Y-m-t');
 		$start = self::date($project['start'] ?? null);
 		$end = self::date($project['end'] ?? null);
 		return ($start === null || $start <= $last) && ($end === null || $end >= $first);

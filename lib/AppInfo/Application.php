@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\LibreFinanceCoopLibreCode\AppInfo;
 
+use OCA\LibreFinanceCoopLibreCode\Listener\ContactsMergedListener;
 use OCA\LibreFinanceCoopLibreCode\Listener\ProvidersListener;
 use OCA\LibreFinanceCooperativeProduction\PublicAPI\RegisterProductionProvidersEvent;
 use OCP\AppFramework\App;
@@ -25,6 +26,8 @@ final class Application extends App implements IBootstrap {
 		// The event class belongs to the production module; the listener only runs when the
 		// module dispatches it, so the app loads (and does nothing) without the module.
 		$context->registerEventListener(RegisterProductionProvidersEvent::class, ProvidersListener::class);
+		// Records of contacts that LibreFinance merges follow the kept contact (a core without the event never dispatches it).
+		$context->registerEventListener('OCA\\LibreFinance\\PublicAPI\\ContactsMergedEvent', ContactsMergedListener::class);
 	}
 
 	public function boot(IBootContext $context): void {

@@ -34,6 +34,16 @@ use OCA\LibreFinanceCoopLibreCode\Domain\Calculation\Decimal;
  * LegacyFields). Problems that
  * make the month unsafe to calculate are blockers (stable codes), never
  * silently dropped money.
+ *
+ * A bill or invoice whose lines carry different attributed customers
+ * (FinanceApi::documents line attributedContactId, else the document's) is
+ * split: its customer receipts and customer costs (its payments of the
+ * month, or the document by its competence) count one part per customer,
+ * in proportion to the lines' totals (splitByLines). Documents whose lines
+ * all inherit count as before, line for line. A payment of a document
+ * without any attribution of its own and without an explicit customer
+ * counts for the cash event's attributed customer (paymentCustomer): the
+ * core's precedence is the document's attribution, else the journal's.
  */
 final class InputClassifier {
 	public const KIND_RECEIPT = 'receipt';
@@ -63,6 +73,8 @@ final class InputClassifier {
 	private array $warnings = [];
 	/** @var list<array<string, mixed>> receipts and general income waiting for the appropriation */
 	private array $pending = [];
+	/** @var array<int, array<string, mixed>> documents read (of the events and due), by id */
+	private array $documentsById = [];
 
 	/**
 	 * @param string $competence revenue competence YYYY-MM
@@ -92,6 +104,10 @@ final class InputClassifier {
 		$this->blockers = [];
 		$this->warnings = [];
 		$this->pending = [];
+		$this->documentsById = [];
+		foreach ([...array_values($documents), ...$dueDocuments] as $document) {
+			$this->documentsById[(int)$document['id']] ??= $document;
+		}
 		$this->duplicates($competence, $events, $documents, $dueDocuments);
 
 		$payments = [];
@@ -138,24 +154,42 @@ final class InputClassifier {
 				$this->exclude($base, 'archived');
 				continue;
 			}
-			$payments[$documentId] ??= ['cents' => 0, 'eventKeys' => [], 'bookedOn' => $base['bookedOn'],
-				'journalIds' => []];
-			$payments[$documentId]['cents'] += $cents;
-			$payments[$documentId]['eventKeys'][] = $eventKey;
+			// Payments of one document count together, per customer of their own (paymentCustomer).
+			$customer = $this->paymentCustomer($override, $document, $documentOverride);
+			$group = $customer === null ? '' : 'c' . $customer;
+			$payments[$documentId][$group] ??= ['cents' => 0, 'eventKeys' => [], 'bookedOn' => $base['bookedOn'],
+				'journalIds' => [], 'customer' => $customer];
+			$payments[$documentId][$group]['cents'] += $cents;
+			$payments[$documentId][$group]['eventKeys'][] = $eventKey;
 			if ($base['journalId'] !== null) {
-				$payments[$documentId]['journalIds'][] = $base['journalId'];
+				$payments[$documentId][$group]['journalIds'][] = $base['journalId'];
 			}
 		}
 
 		ksort($payments);
-		foreach ($payments as $documentId => $paid) {
+		$paidOf = [];
+		foreach ($payments as $documentId => $groups) {
 			$document = $documents[$documentId];
-			$line = ['key' => 'document:' . $documentId, 'identity' => 'document:' . $documentId,
-				'eventKeys' => $paid['eventKeys'], 'documentId' => $documentId,
-				'journalId' => $paid['journalIds'][0] ?? null,
-				'categoryId' => $document['categoryId'] === null ? null : (int)$document['categoryId'],
-				'contactId' => null, 'bookedOn' => $paid['bookedOn'], 'amountCents' => $paid['cents']];
-			$this->documentLine($line, $document, $paid['cents']);
+			ksort($groups, SORT_STRING);
+			foreach ($groups as $paid) {
+				$paidOf[$documentId] = ($paidOf[$documentId] ?? 0) + $paid['cents'];
+				$key = 'document:' . $documentId;
+				if (count($groups) > 1) {
+					// Payments of different customers: one line per customer ('#none': the document's, unknown).
+					$contact = $paid['customer'] ?? $this->documentCustomer($document,
+						$this->override('document:' . $documentId));
+					$key .= '#' . ($contact ?? 'none');
+				}
+				$line = ['key' => $key, 'identity' => 'document:' . $documentId,
+					'eventKeys' => $paid['eventKeys'], 'documentId' => $documentId,
+					'journalId' => $paid['journalIds'][0] ?? null,
+					'categoryId' => $document['categoryId'] === null ? null : (int)$document['categoryId'],
+					'contactId' => null, 'bookedOn' => $paid['bookedOn'], 'amountCents' => $paid['cents']];
+				if ($paid['customer'] !== null) {
+					$line['eventCustomer'] = $paid['customer'];
+				}
+				$this->documentLine($line, $document, $paid['cents']);
+			}
 		}
 
 		// Documents counted by their own competence (due month unless overridden).
@@ -171,7 +205,7 @@ final class InputClassifier {
 				continue;
 			}
 			$this->seen['document:' . $documentId] = true;
-			$this->dueDocument($document, $override, $payments[$documentId]['cents'] ?? null);
+			$this->dueDocument($document, $override, $paidOf[$documentId] ?? null);
 		}
 
 		$issued = [];
@@ -557,12 +591,13 @@ final class InputClassifier {
 	 * @return array<string, mixed> pending receipt line (counted after the appropriation)
 	 */
 	private function receipt(array $line, array $document, ?array $override, int $cents): array {
-		if (($override['customerContactId'] ?? null) === null && isset($override['customerIssue'])) {
+		// A payment's own attributed customer (paymentCustomer) comes before the document's.
+		if (($override['customerContactId'] ?? null) === null && isset($override['customerIssue'])
+			&& !isset($line['eventCustomer']) && $this->needsDocumentCustomer((int)$line['documentId'])) {
 			// The entry names another customer that is not known: never the document's contact by accident.
 			$this->blocker($override['customerIssue']['code'], $override['customerIssue']['reference']);
 		}
-		$line['contactId'] = $override['customerContactId']
-			?? ($document['contactId'] === null ? null : (int)$document['contactId']);
+		$line['contactId'] = $line['eventCustomer'] ?? $this->documentCustomer($document, $override);
 		$line['amountCents'] = $cents;
 		$line['fixedDiscountPercent'] = $override['discountPercent'] ?? null;
 		$total = (int)$document['totalMinor'];
@@ -573,6 +608,57 @@ final class InputClassifier {
 		$line['documentWithheldCents'] = (int)$document['withheldMinor'];
 		$line['pendingKind'] = self::KIND_RECEIPT;
 		return $line;
+	}
+
+	/**
+	 * The customer of a document's money without a payment's own: the
+	 * document override's (explicit, native attribution or custom field),
+	 * else an invoice's contact (a bill's contact is its supplier, never the
+	 * customer of a cost: expense()).
+	 *
+	 * @param array<string, mixed> $document
+	 * @param array<string, mixed>|null $override
+	 */
+	private function documentCustomer(array $document, ?array $override): ?int {
+		$customer = $override['customerContactId']
+			?? ($document['kind'] === 'bill' ? null : ($document['contactId'] ?? null));
+		return $customer === null ? null : (int)$customer;
+	}
+
+	/**
+	 * A document payment's own customer: the cash event's native attributed
+	 * customer (source attributed_customer: FinanceApi::cashEvents, the
+	 * document's, else the movement's) when the document has no attribution
+	 * of its own (neither the document nor any of its lines names a customer)
+	 * and no explicit override of its customer. The core's precedence for a
+	 * cash event is the document's attribution, else the journal's. Null:
+	 * the payment counts for the document's customer, as without
+	 * attributions (also when the event's customer is the document's).
+	 *
+	 * @param array<string, mixed>|null $override the cash event's merged override
+	 * @param array<string, mixed> $document
+	 * @param array<string, mixed>|null $documentOverride
+	 */
+	private function paymentCustomer(?array $override, array $document, ?array $documentOverride): ?int {
+		if (($override['customerContactId'] ?? null) === null
+			|| ($override['sources']['customerContactId'] ?? null) !== LegacyFields::SOURCE_ATTRIBUTED) {
+			return null;
+		}
+		if (($documentOverride['customerContactId'] ?? null) !== null && in_array(
+			$documentOverride['sources']['customerContactId'] ?? null,
+			[null, LegacyFields::SOURCE_OVERRIDE, LegacyFields::SOURCE_ATTRIBUTED], true)) {
+			return null;
+		}
+		if (($document['attributedContactId'] ?? null) !== null) {
+			return null;
+		}
+		foreach ($document['lines'] ?? [] as $line) {
+			if (($line['attributedContactId'] ?? null) !== null) {
+				return null;
+			}
+		}
+		$customer = (int)$override['customerContactId'];
+		return $customer === $this->documentCustomer($document, $documentOverride) ? null : $customer;
 	}
 
 	/**
@@ -620,17 +706,216 @@ final class InputClassifier {
 			$line['amountCents'] = $cents;
 			$line['faceCents'] = $face;
 			$thisRun[$identity] = ($thisRun[$identity] ?? 0) + $cents;
-			if ($kind === self::KIND_RECEIPT && $line['contactId'] === null) {
-				$this->blocker('receipt_without_customer', $line['key']);
+			// A document whose lines name different customers counts one share per customer
+			// (the appropriation above stays the document's: one identity, its face value).
+			$parts = ($kind === self::KIND_RECEIPT ? $this->splitByLines($line) : null) ?? [$line];
+			if ($total !== null && $total > 0) {
+				$parts = self::prorated($parts, $line, $total);
+			}
+			foreach ($parts as $part) {
+				if ($kind === self::KIND_RECEIPT && $part['contactId'] === null) {
+					$this->blocker('receipt_without_customer', $part['key']);
+					continue;
+				}
+				$this->count($part, $kind);
+			}
+		}
+	}
+
+	/**
+	 * Gross before taxes and the taxes withheld, prorated to the amount
+	 * received: the line's own (subtotal or withheld × amount ÷ total), and
+	 * for a split document each part's by its amount, the units left by the
+	 * division going to the part that took the cents left of the amount
+	 * (splitByLines 'remainder', else the first), so the parts add up to the
+	 * unsplit values exactly.
+	 *
+	 * @param non-empty-list<array<string, mixed>> $parts
+	 * @param array<string, mixed> $line the unsplit line
+	 * @return non-empty-list<array<string, mixed>>
+	 */
+	private static function prorated(array $parts, array $line, int $total): array {
+		$divisor = (string)($total * 100);
+		$of = static fn (string $field, int $cents): string =>
+			Decimal::div(Decimal::mul((string)$line[$field], (string)$cents), $divisor);
+		$gross = $of('documentSubtotalCents', (int)$line['amountCents']);
+		$tax = $of('documentWithheldCents', (int)$line['amountCents']);
+		$last = 0;
+		foreach ($parts as $i => $part) {
+			if ($part['remainder'] ?? false) {
+				$last = $i;
+			}
+		}
+		foreach ($parts as $i => &$part) {
+			if ($i === $last) {
 				continue;
 			}
-			if ($total !== null && $total > 0) {
-				$divisor = (string)($total * 100);
-				$line['gross'] = Decimal::div(Decimal::mul((string)$line['documentSubtotalCents'], (string)$cents), $divisor);
-				$line['taxTotal'] = Decimal::div(Decimal::mul((string)$line['documentWithheldCents'], (string)$cents), $divisor);
-			}
-			$this->count($line, $kind);
+			$part['gross'] = $of('documentSubtotalCents', (int)$part['amountCents']);
+			$part['taxTotal'] = $of('documentWithheldCents', (int)$part['amountCents']);
+			$gross = Decimal::sub($gross, $part['gross']);
+			$tax = Decimal::sub($tax, $part['taxTotal']);
 		}
+		unset($part);
+		$parts[$last]['gross'] = $gross;
+		$parts[$last]['taxTotal'] = $tax;
+		return $parts;
+	}
+
+	/**
+	 * The effective attributed customer groups of a document's lines (a
+	 * line's attributedContactId, else the document's; null: the document's
+	 * customer as without attribution), with each group's weight (the sum of
+	 * its lines' totalMinor) and line numbers, in line order of first
+	 * appearance. Null when the document is not split: unknown, read from a
+	 * core without line attribution, fewer than two groups, or its customer
+	 * set by an explicit override (the person chose the customer of the
+	 * whole document).
+	 *
+	 * @return list<array{contactId: ?int, weight: int, lines: list<int>, own: bool}>|null own: every line
+	 *     of the group names the customer itself
+	 */
+	private function lineGroups(int $documentId): ?array {
+		$document = $this->documentsById[$documentId] ?? null;
+		if ($document === null || !array_key_exists('attributedContactId', $document)) {
+			return null;
+		}
+		$override = $this->override('document:' . $documentId);
+		if (($override['customerContactId'] ?? null) !== null
+			&& in_array($override['sources']['customerContactId'] ?? null, [null, LegacyFields::SOURCE_OVERRIDE], true)) {
+			return null;
+		}
+		$documentContact = $document['attributedContactId'] === null ? null : (int)$document['attributedContactId'];
+		$groups = [];
+		foreach ($document['lines'] ?? [] as $i => $line) {
+			$own = ($line['attributedContactId'] ?? null) === null ? null : (int)$line['attributedContactId'];
+			$contact = $own ?? $documentContact;
+			$key = $contact === null ? '' : (string)$contact;
+			$groups[$key] ??= ['contactId' => $contact, 'weight' => 0, 'lines' => [], 'own' => true];
+			$groups[$key]['weight'] += (int)($line['totalMinor'] ?? 0);
+			$groups[$key]['lines'][] = (int)($line['lineNo'] ?? $i + 1);
+			$groups[$key]['own'] = $groups[$key]['own'] && $own !== null;
+		}
+		return count($groups) < 2 ? null : array_values($groups);
+	}
+
+	/**
+	 * Whether some money of the document still takes the document's own
+	 * customer (it is not split away entirely: lines of no value inheriting
+	 * the document's take none).
+	 */
+	private function needsDocumentCustomer(int $documentId): bool {
+		$groups = $this->lineGroups($documentId);
+		if ($groups === null) {
+			return true;
+		}
+		$total = 0;
+		foreach ($groups as $group) {
+			if ($group['weight'] < 0) {
+				return true;
+			}
+			$total += $group['weight'];
+		}
+		if ($total <= 0) {
+			// Unsplittable: the document counts unsplit, for its own customer.
+			return true;
+		}
+		foreach ($groups as $group) {
+			if (!$group['own'] && $group['weight'] !== 0) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * A document line (payments of the month or the document itself) split
+	 * between the customers its lines name (lineGroups): one part per
+	 * customer, key '<key>#<contact id>' ('#none' for a part without a
+	 * customer), the same identity, document and events. A group without
+	 * an attribution of its own takes the line's customer (the document's,
+	 * as without attribution); groups that end with the same customer are
+	 * one part. Each part gets the amount × its weight ÷ the total weight of
+	 * the lines, truncated to the cent; the cents left go to the part of
+	 * the largest weight (the first of them in line order), so the parts add
+	 * up to the amount exactly (that part is marked 'remainder': prorated).
+	 * A part whose share is zero (lines of no value, or less than a cent) is
+	 * left out; when one part is left, the line counts unsplit for its
+	 * customer (one line, its own key, attributed_line when its lines name
+	 * it). Null when the document is not split (also
+	 * when every group ends with the same customer). Lines whose totals do
+	 * not add up to a positive amount, or with a negative group, cannot be
+	 * shared: blocker line_attribution_unsplittable (reference the
+	 * document) and the line counts unsplit.
+	 *
+	 * @param array<string, mixed> $line
+	 * @return list<array<string, mixed>>|null
+	 */
+	private function splitByLines(array $line): ?array {
+		if ($line['documentId'] === null) {
+			return null;
+		}
+		$groups = $this->lineGroups((int)$line['documentId']);
+		if ($groups === null) {
+			return null;
+		}
+		$parts = [];
+		foreach ($groups as $group) {
+			$contact = $group['contactId'] ?? $line['contactId'];
+			$own = $group['own'] && $contact !== $line['contactId'];
+			$key = $contact === null ? '' : (string)$contact;
+			if (isset($parts[$key])) {
+				$parts[$key]['weight'] += $group['weight'];
+				$parts[$key]['lines'] = [...$parts[$key]['lines'], ...$group['lines']];
+				$parts[$key]['own'] = $parts[$key]['own'] && $own;
+				continue;
+			}
+			$parts[$key] = ['contactId' => $contact, 'weight' => $group['weight'], 'lines' => $group['lines'], 'own' => $own];
+		}
+		if (count($parts) < 2) {
+			return null;
+		}
+		$total = 0;
+		foreach ($parts as $part) {
+			if ($part['weight'] < 0) {
+				$total = 0;
+				break;
+			}
+			$total += $part['weight'];
+		}
+		if ($total <= 0) {
+			$this->blocker('line_attribution_unsplittable', 'document:' . $line['documentId']);
+			return null;
+		}
+		$amount = (int)$line['amountCents'];
+		$shares = [];
+		$largest = null;
+		foreach ($parts as $key => $part) {
+			$shares[$key] = (int)bcdiv(bcmul((string)$amount, (string)$part['weight'], 0), (string)$total, 0);
+			if ($largest === null || $part['weight'] > $parts[$largest]['weight']) {
+				$largest = $key;
+			}
+		}
+		$shares[$largest] += $amount - array_sum($shares);
+		$out = [];
+		foreach ($parts as $key => $part) {
+			if ($shares[$key] === 0) {
+				// No money of the month for this customer (a line of no value, or less than a cent): no part.
+				continue;
+			}
+			sort($part['lines']);
+			$out[] = ['key' => $line['key'] . '#' . ($part['contactId'] ?? 'none'), 'contactId' => $part['contactId'],
+				'amountCents' => $shares[$key], 'attributedLine' => $part['own'], 'remainder' => $key === $largest,
+				'detail' => ['attribution' => ['documentLines' => $part['lines'], 'linesMinor' => $part['weight'],
+					'documentLinesMinor' => $total]]] + $line;
+		}
+		if ($out === []) {
+			return null;
+		}
+		if (count($out) === 1) {
+			// One customer takes all the money: the document counts unsplit, for that customer.
+			return [['contactId' => $out[0]['contactId'], 'attributedLine' => $out[0]['attributedLine']] + $line];
+		}
+		return $out;
 	}
 
 	/**
@@ -639,15 +924,20 @@ final class InputClassifier {
 	 */
 	private function expense(array $line, ?array $override): void {
 		$category = $line['categoryId'];
-		$customer = $override['customerContactId'] ?? null;
+		// A payment's own attributed customer (paymentCustomer) comes before the document's.
+		$customer = $line['eventCustomer'] ?? $override['customerContactId'] ?? null;
 		if ($category !== null && $this->hasRole($category, 'customerCost')) {
-			if ($customer === null) {
-				$issue = $override['customerIssue'] ?? ['code' => 'customer_cost_without_customer', 'reference' => $line['key']];
-				$this->blocker($issue['code'], $issue['reference']);
-				return;
-			}
 			$line['contactId'] = $customer;
-			$this->count($line, self::KIND_CUSTOMER_COST);
+			// A bill whose lines name different customers charges each its share.
+			$parts = $this->splitByLines($line) ?? [$line];
+			foreach ($parts as $part) {
+				if ($part['contactId'] === null) {
+					$issue = $override['customerIssue'] ?? ['code' => 'customer_cost_without_customer', 'reference' => $part['key']];
+					$this->blocker($issue['code'], $issue['reference']);
+					continue;
+				}
+				$this->count($part, self::KIND_CUSTOMER_COST);
+			}
 		} elseif ($category !== null && $this->hasRole($category, 'internalExpense')) {
 			$this->count($line, self::KIND_INTERNAL_EXPENSE);
 		} else {
@@ -744,7 +1034,8 @@ final class InputClassifier {
 	/** @param array<string, mixed> $line */
 	private function count(array $line, string $kind): void {
 		unset($line['documentTotalCents'], $line['documentSubtotalCents'], $line['documentWithheldCents']);
-		$this->lines[] = $this->adjusted(self::shape($line, $kind, null));
+		$this->lines[] = $this->adjusted(self::shape($line, $kind, null), (bool)($line['attributedLine'] ?? false),
+			isset($line['eventCustomer']));
 	}
 
 	/** @param array<string, mixed> $line */
@@ -756,10 +1047,15 @@ final class InputClassifier {
 	 * The overrides of the line's document and cash events, with their source
 	 * (only when there is one: lines without adjustments keep their shape).
 	 *
+	 * A part of a split document whose customer its lines name (attributedLine)
+	 * lists that customer, source attributed_line, instead of the document's;
+	 * payments counted for their own attributed customer (paymentCustomer)
+	 * list it on each of their events, source attributed_customer.
+	 *
 	 * @param array<string, mixed> $line
 	 * @return array<string, mixed>
 	 */
-	private function adjusted(array $line): array {
+	private function adjusted(array $line, bool $attributedLine = false, bool $eventCustomer = false): array {
 		$keys = $line['documentId'] === null ? [] : ['document:' . $line['documentId']];
 		foreach ($line['eventKeys'] as $eventKey) {
 			$keys[] = 'event:' . $eventKey;
@@ -772,6 +1068,19 @@ final class InputClassifier {
 			$adjustments = array_values(array_filter($adjustments, static fn (array $a): bool =>
 				!str_starts_with($a['entity'], 'event:') || in_array($a['source'], LegacyFields::INHERITED_SOURCES, true)
 				|| !in_array($a['field'], ['discountPercent', 'customerContactId'], true)));
+		}
+		if ($attributedLine) {
+			$adjustments = array_values(array_filter($adjustments,
+				static fn (array $a): bool => $a['field'] !== 'customerContactId'));
+			$adjustments[] = ['entity' => 'document:' . $line['documentId'], 'field' => 'customerContactId',
+				'source' => LegacyFields::SOURCE_ATTRIBUTED_LINE, 'value' => $line['contactId']];
+		} elseif ($eventCustomer) {
+			$adjustments = array_values(array_filter($adjustments,
+				static fn (array $a): bool => $a['field'] !== 'customerContactId'));
+			foreach ($line['eventKeys'] as $eventKey) {
+				$adjustments[] = ['entity' => 'event:' . $eventKey, 'field' => 'customerContactId',
+					'source' => LegacyFields::SOURCE_ATTRIBUTED, 'value' => $line['contactId']];
+			}
 		}
 		if ($adjustments !== []) {
 			$line['adjustments'] = $adjustments;
@@ -804,6 +1113,10 @@ final class InputClassifier {
 		if (isset($line['gross'])) {
 			$shaped['gross'] = $line['gross'];
 			$shaped['taxTotal'] = $line['taxTotal'];
+		}
+		if (isset($line['detail'])) {
+			// The share of a split document (splitByLines): only those lines carry it.
+			$shaped['detail'] = $line['detail'];
 		}
 		return $shaped;
 	}

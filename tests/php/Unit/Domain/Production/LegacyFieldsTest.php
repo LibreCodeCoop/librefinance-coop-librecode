@@ -76,6 +76,35 @@ final class LegacyFieldsTest extends TestCase {
 		], LegacyFields::adjustments(['document:1', 'event:alloc:9'], $merged));
 	}
 
+	public function testTheNativeAttributedCustomerComesBetweenTheOverrideAndTheCustomFields(): void {
+		$default = static fn (string $entity, array $values): array => ['entity' => $entity] + LegacyFields::defaults($entity, $values);
+		// The custom field names an unknown tax id and an unmapped sector: with the native customer,
+		// neither is applied nor an issue; the other fields still apply.
+		$defaults = ['document:5' => $default('bill:5', ['customer_cnpj' => '99888777000166', 'discount_percentage' => '10']),
+			'event:journal:7' => $default('journal:7', ['customer_cnpj' => '11222333000181', 'sector' => 'east'])];
+		$merged = LegacyFields::merge([], $defaults, [], [], [], ['document:5' => 401, 'event:journal:7' => 402,
+			'event:journal:8' => 403]);
+		self::assertSame([401, 402, 403], [$merged['document:5']['customerContactId'],
+			$merged['event:journal:7']['customerContactId'], $merged['event:journal:8']['customerContactId']]);
+		self::assertSame(['customerContactId' => 'attributed_customer', 'discountPercent' => 'custom_field'],
+			$merged['document:5']['sources']);
+		self::assertArrayNotHasKey('customerIssue', $merged['document:5']);
+		self::assertArrayNotHasKey('customerIssue', $merged['event:journal:7']);
+		self::assertSame([['entity' => 'event:journal:8', 'field' => 'customerContactId', 'source' => 'attributed_customer',
+			'value' => 403]], LegacyFields::adjustments(['event:journal:8'], $merged));
+		// An explicit customer still wins; an explicit override of another field keeps the native customer.
+		$explicit = ['document:5' => ['competence' => null, 'discountPercent' => null, 'treatment' => null,
+			'customerContactId' => 304], 'event:journal:7' => ['competence' => '2026-05', 'discountPercent' => null,
+			'treatment' => null, 'customerContactId' => null]];
+		$merged = LegacyFields::merge($explicit, $defaults, [], [], [], ['document:5' => 401, 'event:journal:7' => 402]);
+		self::assertSame([304, 'override'], [$merged['document:5']['customerContactId'],
+			$merged['document:5']['sources']['customerContactId']]);
+		self::assertSame(['competence' => 'override', 'customerContactId' => 'attributed_customer'],
+			$merged['event:journal:7']['sources']);
+		// Without native customers, the merge is the one before.
+		self::assertSame(LegacyFields::merge([], $defaults, []), LegacyFields::merge([], $defaults, [], [], [], []));
+	}
+
 	public function testCustomerTaxIdResolution(): void {
 		$default = static fn (array $values): array => ['entity' => 'bill:5'] + LegacyFields::defaults('bill:5', $values);
 		$contacts = ['11222333000181' => [301], '11144477735' => [302, 303]];

@@ -48,6 +48,42 @@ override of an entry an approved run read, or of a revenue month an approved
 run closed, is refused (`409 competence_closed`). Sector contacts are not
 checked against approved runs: a change only affects runs calculated after it.
 
+## Attributed customer
+
+On a LibreFinance with the native attributed customer (`attributedContactId`
+of bills, invoices, their lines and movements), it is the customer whose
+cost or revenue the entry is: below an explicit override of this app, above
+the legacy `customer_cnpj` and `sector` custom fields, which are only read
+while they exist (calculation memory source `attributed_customer`). A
+document's payments take the document's customer; a payment of a document
+without any attribution (neither the document nor a line) and without an
+explicit customer takes its movement's attributed customer, so a
+document's payments of different customers count one input line each
+(`document:<id>#<contact id>`). Older LibreFinance versions keep reading
+the custom fields alone.
+
+A bill or invoice whose lines name different customers (a line without one
+takes the document's) is split: each customer counts the share of the
+document's money (its payments of the month, or the document by its
+competence) in proportion to its lines' totals, truncated to the cent, the
+cents left going to the largest share (first in line order), which also
+takes what is left of the prorated gross and withheld taxes, so the shares
+add up to the unsplit values. A customer whose share is zero gets no line;
+when a single customer is left, the document counts unsplit for it. Each share is
+an input line `<line key>#<contact id>` (`#none` when it has no customer,
+which blocks a customer cost or receipt like an unattributed one) with
+`detail.attribution` (its lines, their total and the document lines' total)
+and source `attributed_line` when its lines name the customer. An explicit
+override naming the document's customer is never split; documents whose
+lines all inherit count as before (same lines, same input hash). Lines
+whose totals cannot be shared (negative share or no positive total) block
+(`line_attribution_unsplittable`).
+
+`occ librefinance:attributed-customer:migrate-legacy` (LibreFinance) moves
+the custom fields to the attributed customer; this app answers its sector
+lookups with its sector contacts, so the migrated entries keep the
+customer the calculation gave them.
+
 ## Taking over from the module
 
 Before this app, the module kept the overrides and the sector contacts

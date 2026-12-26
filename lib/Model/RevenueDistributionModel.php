@@ -53,6 +53,13 @@ use OCA\LibreFinanceCooperativeProduction\PublicAPI\ProductionRuns;
  * hash. A customer tax id with a sector resolves through the workspace's
  * sector contacts (SectorContactService); the sector contacts the read
  * entries name are part of the hash too.
+ *
+ * On a core that reports the native attributed customer (attributedContactId
+ * of documents, their lines and cash events), it is the entry's customer
+ * below the explicit overrides and above the custom fields (source
+ * attributed_customer); a bill or invoice whose lines name different
+ * customers is split between them by the classifier (source
+ * attributed_line). Entries without an attribution read and hash as before.
  */
 final class RevenueDistributionModel implements ProductionModel {
 	public const ID = 'revenue_distribution';
@@ -447,16 +454,20 @@ final class RevenueDistributionModel implements ProductionModel {
 				$documentOf['event:' . $key] = 'document:' . (int)$event['documentId'];
 			}
 		}
+		// The native attributed customer (a core with attributedContactId) comes before every custom field.
+		$attributed = self::attributedCustomers($events, $byId);
 		if (!method_exists($finance, 'customFieldValues') || !method_exists($finance, 'contactsByTaxIds')) {
 			$warnings[] = ['code' => 'custom_fields_unavailable', 'reference' => 'core'];
-			$merged = LegacyFields::merge($overrides, [], []);
+			$merged = LegacyFields::merge($overrides, [], [], [], [], $attributed);
 			$ownMonths = self::withoutPaymentsOnly($ownMonths, $merged, $byId, $surplusCategories);
 			array_push($blockers, ...LegacyFields::outOfWindow($merged, $ownMonths, self::WINDOW_MONTHS, $documentOf));
 			return $merged;
 		}
+		// A custom field customer of an entry with a native attributed customer is neither looked up nor applied.
+		$native = static fn (array $default, string $key): array => isset($attributed[$key])
+			? ['customerTaxId' => null, 'customerSector' => null] + $default : $default;
 		$defaults = [];
 		$inherited = [];
-		$taxIds = [];
 		foreach ($ids as $kind => $set) {
 			$list = array_keys($set);
 			sort($list);
@@ -467,25 +478,29 @@ final class RevenueDistributionModel implements ProductionModel {
 						continue;
 					}
 					$default = ['entity' => $kind . ':' . $id] + LegacyFields::defaults($kind . ':' . $id, $values[$id]);
-					if ($default['customerTaxId'] !== null) {
-						$taxIds[$default['customerTaxId']] = true;
-					}
 					if ($kind === 'journal') {
 						foreach ($eventsOfJournal[$id] ?? [] as $eventKey) {
-							$defaults['event:' . $eventKey] = $default;
+							$defaults['event:' . $eventKey] = $native($default, 'event:' . $eventKey);
 						}
 						continue;
 					}
-					$defaults['document:' . $id] = $default;
+					$defaults['document:' . $id] = $native($default, 'document:' . $id);
 					if (($kindOf[$id] ?? null) === $kind && isset($eventsOfDocument[$id])) {
 						// Legacy: a document's payments count by the document's values; a field the
 						// document's explicit override sets is not inherited from its custom field.
-						$inherit = self::withoutExplicit($default, $overrides['document:' . $id] ?? null);
+						$inherit = $native(self::withoutExplicit($default, $overrides['document:' . $id] ?? null),
+							'document:' . $id);
 						foreach ($eventsOfDocument[$id] as $eventKey) {
-							$inherited['event:' . $eventKey] = $inherit;
+							$inherited['event:' . $eventKey] = $native($inherit, 'event:' . $eventKey);
 						}
 					}
 				}
+			}
+		}
+		$taxIds = [];
+		foreach ([...array_values($defaults), ...array_values($inherited)] as $default) {
+			if ($default['customerTaxId'] !== null) {
+				$taxIds[$default['customerTaxId']] = true;
 			}
 		}
 		$contacts = [];
@@ -505,10 +520,61 @@ final class RevenueDistributionModel implements ProductionModel {
 			}
 		}
 		$sectorContacts = LegacyFields::sectorContactsUsed($named, $sectors);
-		$merged = LegacyFields::merge($overrides, $defaults, $contacts, $inherited, $sectors);
+		$merged = LegacyFields::merge($overrides, $defaults, $contacts, $inherited, $sectors, $attributed);
 		$ownMonths = self::withoutPaymentsOnly($ownMonths, $merged, $byId, $surplusCategories);
 		array_push($blockers, ...LegacyFields::outOfWindow($merged, $ownMonths, self::WINDOW_MONTHS, $documentOf));
 		return $merged;
+	}
+
+	/**
+	 * The native attributed customers of the window's entries, by override key
+	 * (a core without attributedContactId gives none: the custom fields alone
+	 * apply, as before). A document's is its attributedContactId, else the
+	 * customer every one of its lines names (the whole document is that
+	 * customer's); a document whose lines name different customers is split
+	 * by the classifier. A cash event takes its document's, else what the
+	 * core reports for it (FinanceApi::cashEvents: the document's, else the
+	 * movement's). The classifier counts a document payment for its event's
+	 * customer only when the document has no attribution of its own (neither
+	 * the document nor a line) and no explicit customer
+	 * (InputClassifier::paymentCustomer); else the document's attribution
+	 * wins.
+	 *
+	 * @param list<array<string, mixed>> $events
+	 * @param array<int, array<string, mixed>> $documents by id
+	 * @return array<string, int> 'document:<id>' or 'event:<eventKey>' → contact id
+	 */
+	public static function attributedCustomers(array $events, array $documents): array {
+		$out = [];
+		$ofDocument = [];
+		foreach ($documents as $id => $document) {
+			if (!array_key_exists('attributedContactId', $document)) {
+				continue;
+			}
+			$contact = $document['attributedContactId'];
+			if ($contact === null) {
+				$named = [];
+				foreach ($document['lines'] ?? [] as $line) {
+					$named[(string)($line['attributedContactId'] ?? '')] = true;
+				}
+				$only = count($named) === 1 ? (string)array_key_first($named) : '';
+				$contact = $only === '' ? null : (int)$only;
+			}
+			if ($contact !== null) {
+				$ofDocument[(int)$id] = (int)$contact;
+				$out['document:' . (int)$id] = (int)$contact;
+			}
+		}
+		foreach ($events as $event) {
+			$documentId = $event['documentId'] === null ? null : (int)$event['documentId'];
+			$contact = ($documentId === null ? null : ($ofDocument[$documentId] ?? null))
+				?? ($event['attributedContactId'] ?? null);
+			if ($contact !== null) {
+				$out['event:' . (string)$event['eventKey']] = (int)$contact;
+			}
+		}
+		ksort($out, SORT_STRING);
+		return $out;
 	}
 
 	/**

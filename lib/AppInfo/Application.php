@@ -9,6 +9,7 @@ namespace OCA\LibreFinanceCoopLibreCode\AppInfo;
 
 use OCA\LibreFinanceCoopLibreCode\Listener\ContactsMergedListener;
 use OCA\LibreFinanceCoopLibreCode\Listener\ProvidersListener;
+use OCA\LibreFinanceCoopLibreCode\Listener\ResolveLegacyCustomerListener;
 use OCA\LibreFinanceCooperativeProduction\PublicAPI\RegisterProductionProvidersEvent;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
@@ -28,6 +29,10 @@ final class Application extends App implements IBootstrap {
 		$context->registerEventListener(RegisterProductionProvidersEvent::class, ProvidersListener::class);
 		// Records of contacts that LibreFinance merges follow the kept contact (a core without the event never dispatches it).
 		$context->registerEventListener('OCA\\LibreFinance\\PublicAPI\\ContactsMergedEvent', ContactsMergedListener::class);
+		// The legacy customer_cnpj + sector fields that LibreFinance migrates to the attributed customer
+		// resolve through this app's sector contacts (a core without the event never dispatches it).
+		$context->registerEventListener('OCA\\LibreFinance\\PublicAPI\\ResolveLegacyCustomerEvent',
+			ResolveLegacyCustomerListener::class);
 	}
 
 	public function boot(IBootContext $context): void {

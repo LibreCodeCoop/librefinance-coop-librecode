@@ -534,7 +534,11 @@ final class RevenueDistributionModel implements ProductionModel {
 	 * customer's); a document whose lines name different customers is split
 	 * by the classifier. A cash event takes its document's, else what the
 	 * core reports for it (FinanceApi::cashEvents: the document's, else the
-	 * movement's).
+	 * movement's). The classifier counts a document payment for its event's
+	 * customer only when the document has no attribution of its own (neither
+	 * the document nor a line) and no explicit customer
+	 * (InputClassifier::paymentCustomer); else the document's attribution
+	 * wins.
 	 *
 	 * @param list<array<string, mixed>> $events
 	 * @param array<int, array<string, mixed>> $documents by id

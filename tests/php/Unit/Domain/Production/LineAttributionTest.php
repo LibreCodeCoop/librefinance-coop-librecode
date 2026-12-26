@@ -187,6 +187,105 @@ final class LineAttributionTest extends TestCase {
 		self::assertSame([$issue], $result['blockers']);
 	}
 
+	public function testALineOfNoValueMakesNoPart(): void {
+		// Invoice 1 has no customer of its own; its only line of value names 401, a line of 0.00 inherits.
+		$invoice = self::attributed(C::document(1, 'invoice', C::SERVICES, '2026-04-30', 10000, 0, 'paid', 10000,
+			0, null), null, [[10000, 401], [0, null]]);
+		$issue = ['code' => 'customer_cnpj_unknown', 'reference' => 'invoice:1|customer_cnpj'];
+		$result = self::classify([C::event('alloc:1', '2026-04-05', 'in', 10000, 1)], [$invoice], [], [],
+			['document:1' => ['customerIssue' => $issue]]);
+		self::assertSame([], $result['blockers']);
+		// One customer left: the document counts unsplit, for it.
+		self::assertSame(['document:1'], array_keys(self::lines($result)));
+		self::assertSame([['key' => 'document:1', 'customer' => '401', 'amount' => '100.00',
+			'gross' => '100.00000000000000000000', 'general' => false, 'taxTotal' => '0.00000000000000000000']],
+			$result['receipts']);
+		self::assertArrayNotHasKey('detail', $result['lines'][0]);
+		self::assertSame([['entity' => 'document:1', 'field' => 'customerContactId', 'source' => 'attributed_line',
+			'value' => 401]], $result['lines'][0]['adjustments']);
+
+		// A bill by its competence: no customer_cost_without_customer for the line of no value.
+		$bill = self::attributed(C::document(3, 'bill', C::COSTS, '2026-04-20', 7000, 0, 'issued', 0, 0, 900),
+			null, [[0, null], [7000, 501]]);
+		$result = self::classify([], [], [$bill]);
+		self::assertSame([], $result['blockers']);
+		self::assertSame(['501' => '70.00'], self::costs($result));
+		self::assertSame(['document-due:3'], array_keys(self::lines($result)));
+
+		// A share below the cent is no part either: 0.01 between equal lines goes to the first.
+		$bill = self::attributed(C::document(2, 'bill', C::COSTS, '2026-04-20', 9000, 0, 'partially_paid', 1, 0, 900),
+			null, [[4500, 501], [4500, null]]);
+		$result = self::classify([C::event('alloc:2', '2026-04-06', 'out', 1, 2)], [$bill]);
+		self::assertSame([], $result['blockers']);
+		self::assertSame(['501' => '0.01'], self::costs($result));
+		self::assertSame(['document:2'], array_keys(self::lines($result)));
+	}
+
+	public function testSharesAddUpToTheUnsplitGrossAndTaxes(): void {
+		// Subtotal 100.00, 7.77 withheld (total 92.23); 33.33 received, split in three.
+		$invoice = self::attributed(C::document(1, 'invoice', C::SERVICES, '2026-04-30', 10000, 777, 'partially_paid',
+			3333), null, [[3000, null], [3000, 401], [3223, 402]]);
+		$result = self::classify([C::event('alloc:1', '2026-04-05', 'in', 3333, 1)], [$invoice]);
+		self::assertSame([], $result['blockers']);
+		self::assertCount(3, $result['receipts']);
+		$sum = static fn (string $field): string => array_reduce($result['receipts'],
+			static fn (string $carry, array $r): string => bcadd($carry, $r[$field], 20), '0');
+		self::assertSame('33.33000000000000000000', $sum('amount'));
+		self::assertSame(bcdiv(bcmul('10000', '3333', 20), '922300', 20), $sum('gross'));
+		self::assertSame(bcdiv(bcmul('777', '3333', 20), '922300', 20), $sum('taxTotal'));
+		// The largest share (402) takes what the divisions leave; the others are their own proration.
+		$byCustomer = array_column($result['receipts'], null, 'customer');
+		self::assertSame(bcdiv(bcmul('10000', '1084', 20), '922300', 20), $byCustomer['300']['gross']);
+		self::assertSame(bcdiv(bcmul('777', '1084', 20), '922300', 20), $byCustomer['401']['taxTotal']);
+		self::assertSame('11.65', $byCustomer['402']['amount']);
+	}
+
+	public function testAPaymentTakesItsMovementsCustomerWhenTheDocumentHasNone(): void {
+		// Invoice 1 (contact 300) has no attribution; its April payments: alloc:1 attributed to 401, alloc:2 not.
+		$invoice = self::attributed(C::document(1, 'invoice', C::SERVICES, '2026-04-30', 10000, 0, 'partially_paid',
+			5000), null, [[10000, null]]);
+		$events = [C::event('alloc:1', '2026-04-05', 'in', 3000, 1) + ['attributedContactId' => 401],
+			C::event('alloc:2', '2026-04-06', 'in', 2000, 1) + ['attributedContactId' => null]];
+		$result = self::classify($events, [$invoice]);
+		self::assertSame([], $result['blockers']);
+		self::assertSame([['document:1#300', '300', '20.00'], ['document:1#401', '401', '30.00']],
+			array_map(static fn (array $r): array => [$r['key'], $r['customer'], $r['amount']], $result['receipts']));
+		$lines = self::lines($result);
+		self::assertSame(['document:1', 'document:1'], [$lines['document:1#300']['identity'],
+			$lines['document:1#401']['identity']]);
+		self::assertSame(['alloc:1'], $lines['document:1#401']['eventKeys']);
+		self::assertSame([['entity' => 'event:alloc:1', 'field' => 'customerContactId', 'source' => 'attributed_customer',
+			'value' => 401]], $lines['document:1#401']['adjustments']);
+		self::assertArrayNotHasKey('adjustments', $lines['document:1#300']);
+
+		// Every payment of the month attributed to 401: one line, the document's key.
+		$result = self::classify([$events[0]], [$invoice]);
+		self::assertSame([['document:1', '401']], array_map(static fn (array $r): array => [$r['key'], $r['customer']],
+			$result['receipts']));
+
+		// An explicit customer of the document wins.
+		$result = self::classify([$events[0]], [$invoice], [], ['document:1' => ['competence' => null,
+			'discountPercent' => null, 'treatment' => null, 'customerContactId' => 777]]);
+		self::assertSame(['777'], array_column($result['receipts'], 'customer'));
+
+		// The document's own attribution wins, whole or by lines.
+		$attributed = self::attributed($invoice, 500, [[10000, null]]);
+		$result = self::classify([$events[0]], [$attributed]);
+		self::assertSame(['500'], array_column($result['receipts'], 'customer'));
+		$byLines = self::attributed($invoice, null, [[5000, 402], [5000, 403]]);
+		$result = self::classify([$events[0]], [$byLines]);
+		self::assertSame(['402', '403'], array_column($result['receipts'], 'customer'));
+
+		// A bill without any customer: its payment's movement names the customer of the cost.
+		$bill = self::attributed(C::document(2, 'bill', C::COSTS, '2026-04-20', 9000, 0, 'partially_paid', 1000, 0, 900),
+			null, [[9000, null]]);
+		$result = self::classify([C::event('alloc:2', '2026-04-06', 'out', 1000, 2) + ['attributedContactId' => 501]],
+			[$bill]);
+		self::assertSame([], $result['blockers']);
+		self::assertSame(['501' => '10.00'], self::costs($result));
+		self::assertSame(['document:2'], array_keys(self::lines($result)));
+	}
+
 	public function testAttributedCustomersOfTheModel(): void {
 		$doc = static fn (int $id, ?int $contact, array $lines): array => ['id' => $id, 'attributedContactId' => $contact,
 			'lines' => array_map(static fn (?int $c): array => ['attributedContactId' => $c], $lines)];

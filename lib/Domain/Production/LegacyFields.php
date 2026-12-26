@@ -20,7 +20,10 @@ use OCA\LibreFinanceCoopLibreCode\Domain\Member\Competence;
  * custom fields".
  *
  * Precedence, per field: an explicit module override (lfcp_overrides) wins;
- * else the entry's own custom field value; else, for a payment of a document,
+ * for the customer, then the entry's native attributed customer
+ * (SOURCE_ATTRIBUTED: LibreFinance's attributedContactId, which replaces the
+ * customer_cnpj and sector fields once they are migrated); else the entry's
+ * own custom field value; else, for a payment of a document,
  * the document's custom field value (a payment inherits its document's
  * fields, as the legacy counts a document's payments by the document's
  * values) unless the document's explicit override sets that field; else
@@ -32,7 +35,9 @@ use OCA\LibreFinanceCoopLibreCode\Domain\Member\Competence;
  * applied adjustment carries its source
  * (SOURCE_OVERRIDE, SOURCE_CUSTOM_FIELD or SOURCE_DOCUMENT_CUSTOM_FIELD; a
  * customer resolved through the workspace's sector contacts
- * SOURCE_SECTOR_MAPPING or SOURCE_DOCUMENT_SECTOR_MAPPING), so the
+ * SOURCE_SECTOR_MAPPING or SOURCE_DOCUMENT_SECTOR_MAPPING; the native
+ * attributed customer SOURCE_ATTRIBUTED, the share of a document whose lines
+ * name another customer SOURCE_ATTRIBUTED_LINE), so the
  * calculation memory shows where it came from. A custom field `ignore`
  * is kept even when the explicit override only acknowledges a duplicate
  * (`distinct`): clearing a custom field value is done by editing the core
@@ -71,6 +76,16 @@ final class LegacyFields {
 	public const SOURCE_SECTOR_MAPPING = 'sector_mapping';
 	/** A document payment's customer inherited from the document's customer_cnpj + sector, through the sector contacts. */
 	public const SOURCE_DOCUMENT_SECTOR_MAPPING = 'document_sector_mapping';
+	/**
+	 * The entry's native attributed customer in LibreFinance (attributedContactId of a document, or of a
+	 * cash event: its document's, else its movement's). Below an explicit override, above every custom field.
+	 */
+	public const SOURCE_ATTRIBUTED = 'attributed_customer';
+	/**
+	 * The share of a document's money whose lines carry their own attributed customer (InputClassifier
+	 * splits a document whose lines name different customers).
+	 */
+	public const SOURCE_ATTRIBUTED_LINE = 'attributed_line';
 	/** Sources of a payment's values inherited from its document. */
 	public const INHERITED_SOURCES = [self::SOURCE_DOCUMENT_CUSTOM_FIELD, self::SOURCE_DOCUMENT_SECTOR_MAPPING];
 	/** Longest sector of a sector contact, in characters. */
@@ -160,11 +175,14 @@ final class LegacyFields {
 	 *     customerTaxId: ?string, customerSector: ?string, issues: list<array{code: string, reference: string}>}> $inherited
 	 *     document defaults of the payments ('event:<eventKey>')
 	 * @param array<string, array<string, int>> $sectors sector contacts: normalized tax id → normalized sector → contact id
+	 * @param array<string, int> $attributed native attributed customers by override key ('document:<id>',
+	 *     'event:<eventKey>'): the customer of the entry unless its explicit override names one (source
+	 *     SOURCE_ATTRIBUTED); a custom field customer of the entry is then neither applied nor an issue
 	 * @return array<string, array<string, mixed>> classifier overrides with 'sources', 'values', 'issues'
 	 *     and 'customerIssue'
 	 */
 	public static function merge(array $explicit, array $defaults, array $contacts, array $inherited = [],
-		array $sectors = []): array {
+		array $sectors = [], array $attributed = []): array {
 		$merged = [];
 		foreach ($explicit as $key => $override) {
 			$merged[$key] = $override;
@@ -173,6 +191,16 @@ final class LegacyFields {
 				if (($override[$field] ?? null) !== null) {
 					$merged[$key]['sources'][$field] = self::SOURCE_OVERRIDE;
 				}
+			}
+		}
+		ksort($attributed, SORT_STRING);
+		foreach ($attributed as $key => $contactId) {
+			$entry = $merged[$key] ?? ['competence' => null, 'discountPercent' => null, 'treatment' => null,
+				'customerContactId' => null, 'sources' => []];
+			if ($entry['customerContactId'] === null) {
+				$entry['customerContactId'] = (int)$contactId;
+				$entry['sources']['customerContactId'] = self::SOURCE_ATTRIBUTED;
+				$merged[$key] = $entry;
 			}
 		}
 		$keys = array_keys($defaults + $inherited);

@@ -996,6 +996,43 @@ final class RevenueRunServiceTest extends DatabaseTestCase {
 		self::assertSame('calculated', $service->get(self::SPACE, $id)['run']['status']);
 	}
 
+	public function testACoreWithTheAttributionButNoneSetKeepsThePinnedHash(): void {
+		foreach ($this->documents as &$document) {
+			$document['attributedContactId'] = null;
+			$document['lines'] = [['lineNo' => 1, 'totalMinor' => $document['totalMinor'], 'attributedContactId' => null]];
+		}
+		unset($document);
+		foreach ($this->events as &$event) {
+			$event['attributedContactId'] = null;
+		}
+		unset($event);
+		$run = $this->service()->calculate(self::SPACE, self::WORKED, 'x')['run'];
+		self::assertSame(self::PINS['base'][0], $run['run']['inputHash']);
+	}
+
+	public function testNativeAttributedCustomersComeBeforeTheCustomFieldsAndSplitDocuments(): void {
+		// Invoice 1 (20000.00, contact 300): line 2 (8000.00) attributed to the customer that had no income.
+		$this->documents[0]['attributedContactId'] = null;
+		$this->documents[0]['lines'] = [['lineNo' => 1, 'totalMinor' => 1200000, 'attributedContactId' => null],
+			['lineNo' => 2, 'totalMinor' => 800000, 'attributedContactId' => self::NO_INCOME_CUSTOMER]];
+		// Income journal 5 attributed to the customer natively; its unmapped legacy sector customer is not used.
+		$this->events[] = ['attributedContactId' => C::CUSTOMER] + C::event('journal:5', '2026-04-14', 'in', 40000, null, C::SERVICES);
+		$this->customFields['journal'] = [5 => ['customer_cnpj' => '11222333000181', 'sector' => 'east']];
+		$run = $this->service()->calculate(self::SPACE, self::WORKED, 'synthetic-manager')['run'];
+		self::assertSame('calculated', $run['run']['status'], json_encode($run['run']['blockers']));
+		self::assertSame('2040000', self::indicators($run)['total_receipts']);
+		$lines = array_column($run['lines'], null, 'key');
+		self::assertSame([[C::CUSTOMER, 1200000], [self::NO_INCOME_CUSTOMER, 800000]], [
+			[$lines['document:1#300']['contactId'], $lines['document:1#300']['amountCents']],
+			[$lines['document:1#301']['contactId'], $lines['document:1#301']['amountCents']]]);
+		self::assertSame('attributed_line', $lines['document:1#301']['detail']['adjustments'][0]['source']);
+		self::assertSame([2], $lines['document:1#301']['detail']['attribution']['documentLines']);
+		self::assertSame(['receipt', C::CUSTOMER, 'attributed_customer'], [$lines['journal:5']['kind'],
+			$lines['journal:5']['contactId'], $lines['journal:5']['detail']['adjustments'][0]['source']]);
+		// The customer of line 2 now has income: its hours count.
+		self::assertSame('work', $lines['work:' . self::NO_INCOME_CUSTOMER . ':2']['kind']);
+	}
+
 	/**
 	 * Input hashes and stored results pinned from the module before the
 	 * revenue distribution model became a provider: runs calculated by

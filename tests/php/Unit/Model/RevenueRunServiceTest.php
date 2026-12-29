@@ -66,6 +66,8 @@ final class RevenueRunServiceTest extends DatabaseTestCase {
 	private array $customFields = [];
 	/** @var array<string, array<int, int>> this app's module field values by "key|entityKind" and entity id */
 	private array $moduleFields = [];
+	/** @var list<string> "key|entityKind" the workspace does not have */
+	private array $missingModuleFields = [];
 	private HoursService $hours;
 	private RunRepository $repository;
 
@@ -141,8 +143,13 @@ final class RevenueRunServiceTest extends DatabaseTestCase {
 		$finance->method('customFieldValues')->willReturnCallback(fn (int $space, string $module, string $kind,
 			array $ids): array => array_intersect_key($this->customFields[$kind] ?? [], array_flip($ids)));
 		$finance->method('contactsByTaxIds')->willReturn(['contacts' => []]);
-		$finance->method('moduleFieldValues')->willReturnCallback(fn (int $space, string $module, string $key,
-			string $kind, array $ids): array => array_intersect_key($this->moduleFields[$key . '|' . $kind] ?? [], array_flip($ids)));
+		$finance->method('moduleFieldValues')->willReturnCallback(function (int $space, string $module, string $key,
+			string $kind, array $ids): array {
+			if (in_array($key . '|' . $kind, $this->missingModuleFields, true)) {
+				throw new DomainException('custom_field_not_found');
+			}
+			return array_intersect_key($this->moduleFields[$key . '|' . $kind] ?? [], array_flip($ids));
+		});
 		return $finance;
 	}
 
@@ -380,6 +387,15 @@ final class RevenueRunServiceTest extends DatabaseTestCase {
 		self::assertSame('blocked', $run['run']['status']);
 		self::assertSame([['code' => 'customer_cost_without_customer', 'reference' => 'journal:3', 'message' => null]],
 			$run['run']['blockers']);
+	}
+
+	public function testAModuleFieldTheWorkspaceLacksBlocksTheRun(): void {
+		// Without the field the run would compute as if no movement were attributed.
+		$this->missingModuleFields = ['attributed_customer|journal'];
+		$run = $this->service()->calculate(self::SPACE, self::WORKED, 'synthetic-manager')['run'];
+		self::assertSame('blocked', $run['run']['status']);
+		self::assertContains(['code' => 'module_field_missing', 'reference' => 'attributed_customer:journal',
+			'message' => null], $run['run']['blockers']);
 	}
 
 	public function testApprovedImportedClosingClosesTheCompetence(): void {

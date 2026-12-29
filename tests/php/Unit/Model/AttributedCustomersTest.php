@@ -29,6 +29,8 @@ final class AttributedCustomersTest extends TestCase {
 	private array $values = [];
 	/** @var list<array{string, string, list<int>}> reads: key, entity kind, ids */
 	private array $reads = [];
+	/** @var list<array{code: string, reference: string}> */
+	private array $blockers = [];
 
 	private static function bare(string $class): object {
 		return (new \ReflectionClass($class))->newInstanceWithoutConstructor();
@@ -77,7 +79,7 @@ final class AttributedCustomersTest extends TestCase {
 			C::event('alloc:30', '2026-04-12', 'out', 500, 3, C::COSTS),
 			C::event('journal:40', '2026-04-13', 'out', 90, null, C::COSTS),
 		];
-		RevenueDistributionModel::withAttributedCustomers($this->context(), $events, $documents, $due);
+		RevenueDistributionModel::withAttributedCustomers($this->context(), $events, $documents, $due, $this->blockers);
 
 		self::assertSame([401, null, null], array_column($documents, 'attributedCustomerId'));
 		self::assertSame([null, 402], array_column($documents[1]['lines'], 'attributedCustomerId'));
@@ -93,6 +95,7 @@ final class AttributedCustomersTest extends TestCase {
 			['attributed_revenue_customer', 'invoice_line', [21]],
 			['attributed_customer', 'journal', [10, 20, 30, 40]],
 		], $this->reads);
+		self::assertSame([], $this->blockers);
 	}
 
 	public function testTheSplitAndTheCustomersOfTheClassifierFollowTheFields(): void {
@@ -100,11 +103,11 @@ final class AttributedCustomersTest extends TestCase {
 		$documents = [1 => self::withLines(C::document(1, 'bill', C::COSTS, '2026-04-30', 1000, 0), [[11, 600], [12, 400]])];
 		$due = [];
 		$events = [C::event('alloc:10', '2026-04-10', 'out', 1000, 1, C::COSTS)];
-		RevenueDistributionModel::withAttributedCustomers($this->context(), $events, $documents, $due);
+		RevenueDistributionModel::withAttributedCustomers($this->context(), $events, $documents, $due, $this->blockers);
 		// Lines of different customers: the classifier splits the document, no customer of the whole.
 		self::assertSame([], RevenueDistributionModel::attributedCustomers($events, $documents));
 		$this->values = ['attributed_customer|bill_line' => [11 => 402, 12 => 402]];
-		RevenueDistributionModel::withAttributedCustomers($this->context(), $events, $documents, $due);
+		RevenueDistributionModel::withAttributedCustomers($this->context(), $events, $documents, $due, $this->blockers);
 		// Every line names the same customer: the whole document is that customer's.
 		self::assertSame(['document:1' => 402, 'event:alloc:10' => 402],
 			RevenueDistributionModel::attributedCustomers($events, $documents));
@@ -118,21 +121,27 @@ final class AttributedCustomersTest extends TestCase {
 		$this->values = ['attributed_customer|bill' => [501 => 7]];
 		$events = [];
 		$due = [];
-		RevenueDistributionModel::withAttributedCustomers($this->context(), $events, $documents, $due);
+		RevenueDistributionModel::withAttributedCustomers($this->context(), $events, $documents, $due, $this->blockers);
 		self::assertSame([500, 1], array_map(static fn (array $r): int => count($r[2]),
 			array_values(array_filter($this->reads, static fn (array $r): bool => $r[1] === 'bill'))));
 		self::assertSame(7, $documents[501]['attributedCustomerId']);
 	}
 
-	public function testAFieldTheWorkspaceDoesNotHaveYetGivesNoValues(): void {
+	public function testAFieldTheWorkspaceDoesNotHaveBlocksTheRun(): void {
 		$finance = $this->createStub(ModuleFieldsFinanceApi::class);
-		$finance->method('moduleFieldValues')->willThrowException(new DomainException('custom_field_not_found'));
+		$finance->method('moduleFieldValues')->willReturnCallback(static fn (int $space, string $module, string $key,
+			string $kind, array $ids): array => $kind === 'bill'
+				? throw new DomainException('custom_field_not_found') : []);
 		$documents = [1 => C::document(1, 'bill', C::COSTS, '2026-04-30', 100, 0)];
 		$events = [C::event('alloc:10', '2026-04-10', 'out', 100, 1, C::COSTS)];
 		$due = [];
-		RevenueDistributionModel::withAttributedCustomers($this->context($finance), $events, $documents, $due);
+		RevenueDistributionModel::withAttributedCustomers($this->context($finance), $events, $documents, $due,
+			$this->blockers);
 		self::assertNull($documents[1]['attributedCustomerId']);
 		self::assertNull($events[0]['attributedCustomerId']);
+		// Named by key and kind, never silently empty.
+		self::assertSame([['code' => 'module_field_missing', 'reference' => 'attributed_customer:bill']],
+			$this->blockers);
 	}
 
 	public function testOtherCoreRefusalsAreNotHidden(): void {
@@ -142,7 +151,8 @@ final class AttributedCustomersTest extends TestCase {
 		$events = [];
 		$due = [];
 		$this->expectExceptionMessage('module_disabled');
-		RevenueDistributionModel::withAttributedCustomers($this->context($finance), $events, $documents, $due);
+		RevenueDistributionModel::withAttributedCustomers($this->context($finance), $events, $documents, $due,
+			$this->blockers);
 	}
 
 	public function testACoreWithoutModuleFieldsCannotCalculate(): void {
@@ -151,6 +161,6 @@ final class AttributedCustomersTest extends TestCase {
 		$due = [];
 		$this->expectExceptionMessage('core_read_api_unavailable');
 		RevenueDistributionModel::withAttributedCustomers($this->context($this->createStub(FinanceApi::class)),
-			$events, $documents, $due);
+			$events, $documents, $due, $this->blockers);
 	}
 }

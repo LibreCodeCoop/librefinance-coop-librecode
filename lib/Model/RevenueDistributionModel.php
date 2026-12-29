@@ -185,7 +185,7 @@ final class RevenueDistributionModel implements ProductionModel {
 			$after = $page['nextAfterId'];
 		} while ($after !== null);
 
-		self::withAttributedCustomers($context, $events, $documents, $due);
+		self::withAttributedCustomers($context, $events, $documents, $due, $blockers);
 
 		$sectorContacts = [];
 		$effective = $this->withCustomFields($context, $overrides, $events, $documents, $due,
@@ -538,15 +538,17 @@ final class RevenueDistributionModel implements ProductionModel {
 	 * (REVENUE_CUSTOMER), of each of their lines (by the line's id; a line's
 	 * own value overrides the document's in the classifier) and of each cash
 	 * event: its document's, else its movement's (COST_CUSTOMER of the
-	 * journal). A field that does not exist (yet) in the workspace gives no
-	 * values.
+	 * journal). A field the workspace does not have for a kind it reads adds
+	 * the blocker module_field_missing ("<key>:<kind>"): the run never
+	 * computes as if no entry were attributed.
 	 *
 	 * @param list<array<string, mixed>> $events
 	 * @param array<int, array<string, mixed>> $documents by id
 	 * @param list<array<string, mixed>> $due
+	 * @param list<array{code: string, reference: string}> $blockers
 	 */
 	public static function withAttributedCustomers(ProductionContext $context, array &$events, array &$documents,
-		array &$due): void {
+		array &$due, array &$blockers): void {
 		$finance = $context->finance();
 		if (!method_exists($finance, 'moduleFieldValues')) {
 			throw new DomainException('core_read_api_unavailable');
@@ -573,7 +575,7 @@ final class RevenueDistributionModel implements ProductionModel {
 		$values = [];
 		foreach ($ids as $entityKind => $set) {
 			$key = $keyOf[explode('_', $entityKind)[0]] ?? ModuleFieldsListener::COST_CUSTOMER;
-			$values[$entityKind] = self::moduleFieldValues($context, $key, $entityKind, array_keys($set));
+			$values[$entityKind] = self::moduleFieldValues($context, $key, $entityKind, array_keys($set), $blockers);
 		}
 		$fill = static function (array $document) use ($values, $keyOf): array {
 			$kind = (string)$document['kind'];
@@ -594,12 +596,16 @@ final class RevenueDistributionModel implements ProductionModel {
 	}
 
 	/**
-	 * Contact ids of one of this app's module fields by entity id, read in chunks.
+	 * Contact ids of one of this app's module fields by entity id, read in
+	 * chunks. A field the workspace does not have (custom_field_not_found)
+	 * gives none and adds the blocker module_field_missing.
 	 *
 	 * @param list<int> $ids
+	 * @param list<array{code: string, reference: string}> $blockers
 	 * @return array<int, int>
 	 */
-	private static function moduleFieldValues(ProductionContext $context, string $key, string $entityKind, array $ids): array {
+	private static function moduleFieldValues(ProductionContext $context, string $key, string $entityKind, array $ids,
+		array &$blockers): array {
 		sort($ids);
 		$out = [];
 		foreach (array_chunk($ids, self::READ_CHUNK) as $chunk) {
@@ -609,6 +615,7 @@ final class RevenueDistributionModel implements ProductionModel {
 				if ($e->getMessage() !== 'custom_field_not_found') {
 					throw $e;
 				}
+				$blockers[] = ['code' => 'module_field_missing', 'reference' => $key . ':' . $entityKind];
 				return [];
 			}
 			foreach ($values as $id => $contact) {

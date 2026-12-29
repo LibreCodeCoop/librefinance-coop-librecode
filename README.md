@@ -79,11 +79,6 @@ lines all inherit count as before (same lines, same input hash). Lines
 whose totals cannot be shared (negative share or no positive total) block
 (`line_attribution_unsplittable`).
 
-`occ librefinance:attributed-customer:migrate-legacy` (LibreFinance) moves
-the custom fields to the attributed customer; this app answers its sector
-lookups with its sector contacts, so the migrated entries keep the
-customer the calculation gave them.
-
 ## Taking over from the module
 
 Before this app, the module kept the overrides and the sector contacts

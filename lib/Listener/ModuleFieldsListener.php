@@ -23,10 +23,10 @@ use OCP\L10N\IFactory;
  * a supplier's default for its new bills. Core shows them in a section of
  * their own; the calculation reads them (RevenueDistributionModel).
  *
- * The fields belong to the production module (the id this app reads the
- * core with, ProductionContext::appId()). Labels are stored once per
- * workspace, so they are translated into the instance's language, not each
- * user's.
+ * The fields belong to this app (listed only while it is enabled) and are
+ * handled by the production module (moduleId: the id this app reads the core
+ * with, ProductionContext::appId()). Labels are stored once per workspace,
+ * so they are translated into the instance's language, not each user's.
  *
  * @template-implements IEventListener<RegisterModuleFieldsEvent>
  */
@@ -37,7 +37,8 @@ final class ModuleFieldsListener implements IEventListener {
 	public const REVENUE_CUSTOMER = 'attributed_revenue_customer';
 	/** A supplier's default for COST_CUSTOMER on its new bills. */
 	public const SUPPLIER_DEFAULT = 'default_attributed_customer';
-	public const OWNER = ProductionModule::APP_ID;
+	/** The module whose identity reads and writes the values. */
+	public const MODULE = ProductionModule::APP_ID;
 
 	public function __construct(
 		private IFactory $l10n,
@@ -45,27 +46,27 @@ final class ModuleFieldsListener implements IEventListener {
 	}
 
 	public function handle(Event $event): void {
-		// The fields belong to the production module: none without it.
+		// The production module handles the values: no fields without it.
 		if (!$event instanceof RegisterModuleFieldsEvent || !class_exists(ProductionModule::class)) {
 			return;
 		}
 		$l = $this->l10n->get(Application::APP_ID, $this->l10n->findGenericLanguage(Application::APP_ID));
 		$section = $l->t('Cooperative production (LibreCode)');
 		$event->register(new ModuleFieldDescriptor(
-			appId: self::OWNER, key: self::COST_CUSTOMER, entityKinds: ['bill', 'bill_line', 'journal'],
+			appId: Application::APP_ID, key: self::COST_CUSTOMER, entityKinds: ['bill', 'bill_line', 'journal'],
 			type: 'contact', label: $l->t('Customer who originated the cost'),
 			help: $l->t('Use it when this cost was incurred for a specific customer: the production calculation deducts it from that customer\'s revenue before dividing production among members. Leave empty for the cooperative\'s own costs. Does not change balances or accounting.'),
 			sectionLabel: $section, appliesTo: ['journal' => 'outflow'],
-			defaultFrom: ['entity' => 'contact', 'key' => self::SUPPLIER_DEFAULT], sortOrder: 10));
+			defaultFrom: ['entity' => 'contact', 'key' => self::SUPPLIER_DEFAULT], sortOrder: 10, moduleId: self::MODULE));
 		$event->register(new ModuleFieldDescriptor(
-			appId: self::OWNER, key: self::REVENUE_CUSTOMER, entityKinds: ['invoice', 'invoice_line'],
+			appId: Application::APP_ID, key: self::REVENUE_CUSTOMER, entityKinds: ['invoice', 'invoice_line'],
 			type: 'contact', label: $l->t('Customer this revenue belongs to'),
 			help: $l->t('Use it when this sale was made for another customer than the invoice\'s. The cooperative production calculation counts the revenue for that customer. Leave empty to count it for the invoice\'s customer. It does not change balances or accounting.'),
-			sectionLabel: $section, sortOrder: 20));
+			sectionLabel: $section, sortOrder: 20, moduleId: self::MODULE));
 		$event->register(new ModuleFieldDescriptor(
-			appId: self::OWNER, key: self::SUPPLIER_DEFAULT, entityKinds: ['contact'],
+			appId: Application::APP_ID, key: self::SUPPLIER_DEFAULT, entityKinds: ['contact'],
 			type: 'contact', label: $l->t('Default customer of this supplier\'s costs'),
 			help: $l->t('New bills from this supplier start with this customer as the customer who originated the cost. Each bill can still be changed.'),
-			sectionLabel: $section, sortOrder: 30));
+			sectionLabel: $section, sortOrder: 30, moduleId: self::MODULE));
 	}
 }

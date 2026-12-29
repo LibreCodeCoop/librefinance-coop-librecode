@@ -64,8 +64,9 @@ details, each with an explanation behind a "(?)"):
 - *Default customer of this supplier's costs* (`default_attributed_customer`)
   on contacts: new bills of the supplier start with it.
 
-The fields belong to the production module (the id this app reads the core
-with) and exist only while this app declares them. Their values change
+The fields belong to this app (listed only while it is enabled) and the
+production module reads and writes their values (the id this app reads the
+core with). Their values change
 neither balances nor accounting.
 
 The attributed customer is the customer whose cost or revenue the entry

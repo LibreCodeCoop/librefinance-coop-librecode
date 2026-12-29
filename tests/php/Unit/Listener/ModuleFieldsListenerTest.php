@@ -71,8 +71,9 @@ final class ModuleFieldsListenerTest extends TestCase {
 		self::assertSame([ModuleFieldsListener::COST_CUSTOMER, ModuleFieldsListener::REVENUE_CUSTOMER,
 			ModuleFieldsListener::SUPPLIER_DEFAULT], array_keys($fields));
 		foreach ($fields as $field) {
-			// Owned by the production module, the id this app reads the core with.
-			self::assertSame('librefinance_coop_production', $field->appId);
+			// This app's fields, handled by the production module (the id this app reads the core with).
+			self::assertSame('librefinance_coop_librecode', $field->appId);
+			self::assertSame('librefinance_coop_production', $field->moduleId);
 			self::assertSame('contact', $field->type);
 			self::assertSame('Produção cooperativista (LibreCode)', $field->sectionLabel);
 			self::assertNotSame('', $field->help);

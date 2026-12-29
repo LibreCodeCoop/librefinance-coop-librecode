@@ -37,6 +37,12 @@ namespace OCA\LibreFinance\PublicAPI {
 		 *   bill field: a new document takes the value of that field of the same app
 		 *   on the document's contact, unless the request gives the field.
 		 * - sortOrder: 0..9999, order inside the module's section.
+		 * - moduleId: the LibreFinance module whose identity reads and writes the
+		 *   values through FinanceApi (moduleFieldValues, setModuleFieldValues), with
+		 *   that module's capabilities; same pattern as appId, defaults to appId. An
+		 *   app that serves another module (a provider plugin) declares the fields
+		 *   but lets that module handle their values. The field still belongs to the
+		 *   declaring app: it is listed and locked only while that app is enabled.
 		 */
 		final readonly class ModuleFieldDescriptor {
 			public const ENTITY_KINDS = ['company', 'contact', 'item', 'journal', 'invoice', 'bill',
@@ -52,6 +58,8 @@ namespace OCA\LibreFinance\PublicAPI {
 
 			/** @var list<string> */
 			public array $entityKinds;
+			/** The module that reads and writes the values through FinanceApi. */
+			public string $moduleId;
 			/** @var array<string,string> scope per entity kind */
 			public array $appliesTo;
 
@@ -73,10 +81,15 @@ namespace OCA\LibreFinance\PublicAPI {
 				array $appliesTo = [],
 				public ?array $defaultFrom = null,
 				public int $sortOrder = 0,
+				?string $moduleId = null,
 			) {
 				if (!preg_match(self::APP_PATTERN, $appId)) {
 					throw new InvalidArgumentException('Invalid module field app');
 				}
+				if ($moduleId !== null && !preg_match(self::APP_PATTERN, $moduleId)) {
+					throw new InvalidArgumentException('Invalid module field module');
+				}
+				$this->moduleId = $moduleId ?? $appId;
 				if (!preg_match(self::KEY_PATTERN, $key)) {
 					throw new InvalidArgumentException('Invalid module field key');
 				}
@@ -142,19 +155,33 @@ namespace OCA\LibreFinance\PublicAPI {
 		 * The module fields registered through RegisterModuleFieldsEvent: one per app
 		 * and key, at most MAX_FIELDS. A repeated app and key keeps the first one and
 		 * anything over the limit is ignored, so a broken module never blocks core.
+		 * A key is also unique per module that handles the values (moduleId): another
+		 * app declaring the same key for the same module is refused, so FinanceApi
+		 * finds one field for a module and key.
 		 */
 		final class ModuleFieldDescriptors {
 			public const MAX_FIELDS = 100;
 
 			/** @var array<string, ModuleFieldDescriptor> keyed "appId:key" */
 			private array $fields = [];
+			/** @var array<string, string> declaring app keyed "moduleId:key" */
+			private array $modules = [];
 
+			/** @throws \InvalidArgumentException when another app has the key for the same module */
 			public function add(ModuleFieldDescriptor $field): void {
 				$id = $field->appId . ':' . $field->key;
+				$moduleKey = $field->moduleId . ':' . $field->key;
+				$declaredBy = $this->modules[$moduleKey] ?? $field->appId;
+				if ($declaredBy !== $field->appId) {
+					throw new \InvalidArgumentException(sprintf(
+						'Module field "%s" of module %s is already declared by %s; %s cannot declare it too',
+						$field->key, $field->moduleId, $declaredBy, $field->appId));
+				}
 				if (isset($this->fields[$id]) || count($this->fields) >= self::MAX_FIELDS) {
 					return;
 				}
 				$this->fields[$id] = $field;
+				$this->modules[$moduleKey] = $field->appId;
 			}
 
 			/** @return list<ModuleFieldDescriptor> sorted by app and key */

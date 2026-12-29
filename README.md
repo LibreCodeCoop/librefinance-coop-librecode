@@ -50,17 +50,32 @@ checked against approved runs: a change only affects runs calculated after it.
 
 ## Attributed customer
 
-On a LibreFinance with the native attributed customer (`attributedContactId`
-of bills, invoices, their lines and movements), it is the customer whose
-cost or revenue the entry is: below an explicit override of this app, above
-the legacy `customer_cnpj` and `sector` custom fields, which are only read
-while they exist (calculation memory source `attributed_customer`). A
-document's payments take the document's customer; a payment of a document
-without any attribution (neither the document nor a line) and without an
-explicit customer takes its movement's attributed customer, so a
-document's payments of different customers count one input line each
-(`document:<id>#<contact id>`). Older LibreFinance versions keep reading
-the custom fields alone.
+This app adds its own fields to the LibreFinance records (core module
+fields, in the section "Cooperative production (LibreCode)" of forms and
+details, each with an explanation behind a "(?)"):
+
+- *Customer who originated the cost* (`attributed_customer`) on bills,
+  their items and outgoing movements: a cost incurred for a specific
+  customer, deducted from that customer's revenue before production is
+  divided among the members. Empty for the cooperative's own costs.
+- *Customer this revenue belongs to* (`attributed_revenue_customer`) on
+  sales invoices and their items: a sale made for another customer than
+  the invoice's.
+- *Default customer of this supplier's costs* (`default_attributed_customer`)
+  on contacts: new bills of the supplier start with it.
+
+The fields belong to the production module (the id this app reads the core
+with) and exist only while this app declares them. Their values change
+neither balances nor accounting.
+
+The attributed customer is the customer whose cost or revenue the entry
+is: below an explicit override of this app, above the legacy
+`customer_cnpj` and `sector` custom fields, which are only read while they
+exist (calculation memory source `attributed_customer`). A document's
+payments take the document's customer; a payment of a document without any
+attribution (neither the document nor an item) and without an explicit
+customer takes its movement's, so a document's payments of different
+customers count one input line each (`document:<id>#<contact id>`).
 
 A bill or invoice whose lines name different customers (a line without one
 takes the document's) is split: each customer counts the share of the

@@ -14,6 +14,7 @@ use OCA\LibreFinanceCoopLibreCode\Domain\Calculation\CompetenceCalculator;
 use OCA\LibreFinanceCoopLibreCode\Domain\Calculation\CompetenceInput;
 use OCA\LibreFinanceCoopLibreCode\Domain\Production\InputClassifier;
 use OCA\LibreFinanceCoopLibreCode\Domain\Production\LegacyFields;
+use OCA\LibreFinanceCoopLibreCode\Listener\ModuleFieldsListener;
 use OCA\LibreFinanceCoopLibreCode\Service\OverrideService;
 use OCA\LibreFinanceCoopLibreCode\Service\SectorContactService;
 use OCA\LibreFinanceCooperativeProduction\PublicAPI\ProductionContext;
@@ -54,12 +55,14 @@ use OCA\LibreFinanceCooperativeProduction\PublicAPI\ProductionRuns;
  * sector contacts (SectorContactService); the sector contacts the read
  * entries name are part of the hash too.
  *
- * On a core that reports the native attributed customer (attributedContactId
- * of documents, their lines and cash events), it is the entry's customer
- * below the explicit overrides and above the custom fields (source
- * attributed_customer); a bill or invoice whose lines name different
- * customers is split between them by the classifier (source
- * attributed_line). Entries without an attribution read and hash as before.
+ * The attributed customer, this app's module fields on the core records
+ * (ModuleFieldsListener: the customer who originated a cost of a bill, its
+ * items and outgoing movements; the customer a sales invoice's or its items'
+ * revenue belongs to), is the entry's customer below the explicit overrides
+ * and above the custom fields (source attributed_customer); a bill or
+ * invoice whose lines name different customers is split between them by the
+ * classifier (source attributed_line). Entries without an attribution read
+ * and hash as before.
  */
 final class RevenueDistributionModel implements ProductionModel {
 	public const ID = 'revenue_distribution';
@@ -181,6 +184,8 @@ final class RevenueDistributionModel implements ProductionModel {
 			array_push($due, ...$page['documents']);
 			$after = $page['nextAfterId'];
 		} while ($after !== null);
+
+		self::withAttributedCustomers($context, $events, $documents, $due);
 
 		$sectorContacts = [];
 		$effective = $this->withCustomFields($context, $overrides, $events, $documents, $due,
@@ -454,7 +459,7 @@ final class RevenueDistributionModel implements ProductionModel {
 				$documentOf['event:' . $key] = 'document:' . (int)$event['documentId'];
 			}
 		}
-		// The native attributed customer (a core with attributedContactId) comes before every custom field.
+		// The attributed customer (the module fields) comes before every custom field.
 		$attributed = self::attributedCustomers($events, $byId);
 		if (!method_exists($finance, 'customFieldValues') || !method_exists($finance, 'contactsByTaxIds')) {
 			$warnings[] = ['code' => 'custom_fields_unavailable', 'reference' => 'core'];
@@ -463,7 +468,7 @@ final class RevenueDistributionModel implements ProductionModel {
 			array_push($blockers, ...LegacyFields::outOfWindow($merged, $ownMonths, self::WINDOW_MONTHS, $documentOf));
 			return $merged;
 		}
-		// A custom field customer of an entry with a native attributed customer is neither looked up nor applied.
+		// A custom field customer of an entry with an attributed customer is neither looked up nor applied.
 		$native = static fn (array $default, string $key): array => isset($attributed[$key])
 			? ['customerTaxId' => null, 'customerSector' => null] + $default : $default;
 		$defaults = [];
@@ -527,16 +532,105 @@ final class RevenueDistributionModel implements ProductionModel {
 	}
 
 	/**
-	 * The native attributed customers of the window's entries, by override key
-	 * (a core without attributedContactId gives none: the custom fields alone
-	 * apply, as before). A document's is its attributedContactId, else the
+	 * Fills attributedCustomerId (a contact id, null for none) from this
+	 * app's module fields (ModuleFieldsListener), read in bulk for the
+	 * window: of each bill (COST_CUSTOMER) and sales invoice
+	 * (REVENUE_CUSTOMER), of each of their lines (by the line's id; a line's
+	 * own value overrides the document's in the classifier) and of each cash
+	 * event: its document's, else its movement's (COST_CUSTOMER of the
+	 * journal). A field that does not exist (yet) in the workspace gives no
+	 * values.
+	 *
+	 * @param list<array<string, mixed>> $events
+	 * @param array<int, array<string, mixed>> $documents by id
+	 * @param list<array<string, mixed>> $due
+	 */
+	public static function withAttributedCustomers(ProductionContext $context, array &$events, array &$documents,
+		array &$due): void {
+		$finance = $context->finance();
+		if (!method_exists($finance, 'moduleFieldValues')) {
+			throw new DomainException('core_read_api_unavailable');
+		}
+		$keyOf = ['bill' => ModuleFieldsListener::COST_CUSTOMER, 'invoice' => ModuleFieldsListener::REVENUE_CUSTOMER];
+		$ids = ['bill' => [], 'invoice' => [], 'bill_line' => [], 'invoice_line' => [], 'journal' => []];
+		foreach ([...array_values($documents), ...$due] as $document) {
+			$kind = (string)$document['kind'];
+			if (!isset($keyOf[$kind])) {
+				continue;
+			}
+			$ids[$kind][(int)$document['id']] = true;
+			foreach ($document['lines'] ?? [] as $line) {
+				if (isset($line['id'])) {
+					$ids[$kind . '_line'][(int)$line['id']] = true;
+				}
+			}
+		}
+		foreach ($events as $event) {
+			if ($event['journalId'] !== null) {
+				$ids['journal'][(int)$event['journalId']] = true;
+			}
+		}
+		$values = [];
+		foreach ($ids as $entityKind => $set) {
+			$key = $keyOf[explode('_', $entityKind)[0]] ?? ModuleFieldsListener::COST_CUSTOMER;
+			$values[$entityKind] = self::moduleFieldValues($context, $key, $entityKind, array_keys($set));
+		}
+		$fill = static function (array $document) use ($values, $keyOf): array {
+			$kind = (string)$document['kind'];
+			$document['attributedCustomerId'] = isset($keyOf[$kind]) ? ($values[$kind][(int)$document['id']] ?? null) : null;
+			foreach ($document['lines'] ?? [] as $i => $line) {
+				$document['lines'][$i]['attributedCustomerId'] = isset($keyOf[$kind], $line['id'])
+					? ($values[$kind . '_line'][(int)$line['id']] ?? null) : null;
+			}
+			return $document;
+		};
+		$documents = array_map($fill, $documents);
+		$due = array_map($fill, $due);
+		foreach ($events as $i => $event) {
+			$document = $event['documentId'] === null ? null : ($documents[(int)$event['documentId']] ?? null);
+			$events[$i]['attributedCustomerId'] = ($document['attributedCustomerId'] ?? null)
+				?? ($event['journalId'] === null ? null : ($values['journal'][(int)$event['journalId']] ?? null));
+		}
+	}
+
+	/**
+	 * Contact ids of one of this app's module fields by entity id, read in chunks.
+	 *
+	 * @param list<int> $ids
+	 * @return array<int, int>
+	 */
+	private static function moduleFieldValues(ProductionContext $context, string $key, string $entityKind, array $ids): array {
+		sort($ids);
+		$out = [];
+		foreach (array_chunk($ids, self::READ_CHUNK) as $chunk) {
+			try {
+				$values = $context->finance()->moduleFieldValues($context->spaceId, $context->appId(), $key, $entityKind, $chunk);
+			} catch (DomainException $e) {
+				if ($e->getMessage() !== 'custom_field_not_found') {
+					throw $e;
+				}
+				return [];
+			}
+			foreach ($values as $id => $contact) {
+				if (is_int($contact) && $contact > 0) {
+					$out[(int)$id] = $contact;
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * The attributed customers of the window's entries, by override key
+	 * (withAttributedCustomers; documents without attributedCustomerId give
+	 * none). A document's is its attributedCustomerId, else the
 	 * customer every one of its lines names (the whole document is that
 	 * customer's); a document whose lines name different customers is split
-	 * by the classifier. A cash event takes its document's, else what the
-	 * core reports for it (FinanceApi::cashEvents: the document's, else the
-	 * movement's). The classifier counts a document payment for its event's
-	 * customer only when the document has no attribution of its own (neither
-	 * the document nor a line) and no explicit customer
+	 * by the classifier. A cash event takes its document's, else its own
+	 * (withAttributedCustomers: the document's, else the movement's). The
+	 * classifier counts a document payment for its event's customer only
+	 * when the document has no attribution of its own (neither the document
+	 * nor a line) and no explicit customer
 	 * (InputClassifier::paymentCustomer); else the document's attribution
 	 * wins.
 	 *
@@ -548,14 +642,14 @@ final class RevenueDistributionModel implements ProductionModel {
 		$out = [];
 		$ofDocument = [];
 		foreach ($documents as $id => $document) {
-			if (!array_key_exists('attributedContactId', $document)) {
+			if (!array_key_exists('attributedCustomerId', $document)) {
 				continue;
 			}
-			$contact = $document['attributedContactId'];
+			$contact = $document['attributedCustomerId'];
 			if ($contact === null) {
 				$named = [];
 				foreach ($document['lines'] ?? [] as $line) {
-					$named[(string)($line['attributedContactId'] ?? '')] = true;
+					$named[(string)($line['attributedCustomerId'] ?? '')] = true;
 				}
 				$only = count($named) === 1 ? (string)array_key_first($named) : '';
 				$contact = $only === '' ? null : (int)$only;
@@ -568,7 +662,7 @@ final class RevenueDistributionModel implements ProductionModel {
 		foreach ($events as $event) {
 			$documentId = $event['documentId'] === null ? null : (int)$event['documentId'];
 			$contact = ($documentId === null ? null : ($ofDocument[$documentId] ?? null))
-				?? ($event['attributedContactId'] ?? null);
+				?? ($event['attributedCustomerId'] ?? null);
 			if ($contact !== null) {
 				$out['event:' . (string)$event['eventKey']] = (int)$contact;
 			}

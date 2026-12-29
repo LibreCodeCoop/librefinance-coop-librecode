@@ -15,23 +15,23 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The native attributed customer of documents, their lines and cash events
- * (a core with attributedContactId): the split of a document whose lines name
+ * (a core with attributedCustomerId): the split of a document whose lines name
  * different customers, its rounding, and the documents that keep counting as
  * before. Synthetic documents and contacts only.
  */
 final class LineAttributionTest extends TestCase {
 	/**
 	 * @param array<string, mixed> $document C::document()
-	 * @param list<array{0: int, 1: ?int}> $lines totalMinor and attributedContactId of each line
+	 * @param list<array{0: int, 1: ?int}> $lines totalMinor and attributedCustomerId of each line
 	 * @return array<string, mixed>
 	 */
 	private static function attributed(array $document, ?int $contact, array $lines): array {
-		$document['attributedContactId'] = $contact;
+		$document['attributedCustomerId'] = $contact;
 		$document['lines'] = [];
 		foreach ($lines as $i => [$total, $lineContact]) {
 			$document['lines'][] = ['lineNo' => $i + 1, 'description' => 'Synthetic', 'quantity' => 1,
 				'unitPriceMinor' => $total, 'baseMinor' => $total, 'taxMinor' => 0, 'withheldMinor' => 0,
-				'totalMinor' => $total, 'taxRuleId' => null, 'attributedContactId' => $lineContact, 'taxComponents' => []];
+				'totalMinor' => $total, 'taxRuleId' => null, 'attributedCustomerId' => $lineContact, 'taxComponents' => []];
 		}
 		return $document;
 	}
@@ -145,8 +145,8 @@ final class LineAttributionTest extends TestCase {
 		$before = self::classify($events, [$invoice], [$bill], [], $extra);
 		self::assertSame([], $before['blockers']);
 		// A core with the attribution, but none set: the very same result.
-		$native = static fn (array $d): array => ['attributedContactId' => null,
-			'lines' => array_map(static fn (array $l): array => $l + ['attributedContactId' => null], $d['lines'])] + $d;
+		$native = static fn (array $d): array => ['attributedCustomerId' => null,
+			'lines' => array_map(static fn (array $l): array => $l + ['attributedCustomerId' => null], $d['lines'])] + $d;
 		self::assertSame($before, self::classify($events, [$native($invoice)], [$native($bill)], [], $extra));
 		// Lines naming the document's own customer are no split either.
 		$same = self::attributed($invoice, 300, [[6000, 300], [4000, null]]);
@@ -244,8 +244,8 @@ final class LineAttributionTest extends TestCase {
 		// Invoice 1 (contact 300) has no attribution; its April payments: alloc:1 attributed to 401, alloc:2 not.
 		$invoice = self::attributed(C::document(1, 'invoice', C::SERVICES, '2026-04-30', 10000, 0, 'partially_paid',
 			5000), null, [[10000, null]]);
-		$events = [C::event('alloc:1', '2026-04-05', 'in', 3000, 1) + ['attributedContactId' => 401],
-			C::event('alloc:2', '2026-04-06', 'in', 2000, 1) + ['attributedContactId' => null]];
+		$events = [C::event('alloc:1', '2026-04-05', 'in', 3000, 1) + ['attributedCustomerId' => 401],
+			C::event('alloc:2', '2026-04-06', 'in', 2000, 1) + ['attributedCustomerId' => null]];
 		$result = self::classify($events, [$invoice]);
 		self::assertSame([], $result['blockers']);
 		self::assertSame([['document:1#300', '300', '20.00'], ['document:1#401', '401', '30.00']],
@@ -279,7 +279,7 @@ final class LineAttributionTest extends TestCase {
 		// A bill without any customer: its payment's movement names the customer of the cost.
 		$bill = self::attributed(C::document(2, 'bill', C::COSTS, '2026-04-20', 9000, 0, 'partially_paid', 1000, 0, 900),
 			null, [[9000, null]]);
-		$result = self::classify([C::event('alloc:2', '2026-04-06', 'out', 1000, 2) + ['attributedContactId' => 501]],
+		$result = self::classify([C::event('alloc:2', '2026-04-06', 'out', 1000, 2) + ['attributedCustomerId' => 501]],
 			[$bill]);
 		self::assertSame([], $result['blockers']);
 		self::assertSame(['501' => '10.00'], self::costs($result));
@@ -287,10 +287,10 @@ final class LineAttributionTest extends TestCase {
 	}
 
 	public function testAttributedCustomersOfTheModel(): void {
-		$doc = static fn (int $id, ?int $contact, array $lines): array => ['id' => $id, 'attributedContactId' => $contact,
-			'lines' => array_map(static fn (?int $c): array => ['attributedContactId' => $c], $lines)];
+		$doc = static fn (int $id, ?int $contact, array $lines): array => ['id' => $id, 'attributedCustomerId' => $contact,
+			'lines' => array_map(static fn (?int $c): array => ['attributedCustomerId' => $c], $lines)];
 		$event = static fn (string $key, ?int $document, ?int $contact): array => ['eventKey' => $key,
-			'documentId' => $document, 'attributedContactId' => $contact];
+			'documentId' => $document, 'attributedCustomerId' => $contact];
 		$documents = [1 => $doc(1, 401, [null, 402]), 2 => $doc(2, null, [403, 403]), 3 => $doc(3, null, [403, 404]),
 			4 => $doc(4, null, [null, 405]), 5 => ['id' => 5, 'lines' => []]];
 		$events = [$event('alloc:1', 1, 401), $event('alloc:2', 2, null), $event('alloc:3', 3, 406),

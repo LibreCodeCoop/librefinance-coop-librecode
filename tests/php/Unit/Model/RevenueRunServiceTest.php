@@ -14,6 +14,7 @@ use OCA\LibreFinanceCoopLibreCode\Model\RevenueDistributionModel;
 use OCA\LibreFinanceCoopLibreCode\Service\OverrideService;
 use OCA\LibreFinanceCoopLibreCode\Service\SectorContactService;
 use OCA\LibreFinanceCoopLibreCode\Tests\Unit\Domain\Production\InputClassifierTest as C;
+use OCA\LibreFinanceCoopLibreCode\Tests\Unit\ModuleFieldsFinanceApi;
 use OCA\LibreFinanceCooperativeProduction\Domain\Settlement\AnnualFrra;
 use OCA\LibreFinanceCooperativeProduction\Domain\Settlement\MemberSettlement;
 use OCA\LibreFinanceCooperativeProduction\Domain\Settlement\SettlementInput;
@@ -63,6 +64,8 @@ final class RevenueRunServiceTest extends DatabaseTestCase {
 	private array $extraCategories = [];
 	/** @var array<string, array<int, array<string, mixed>>> core custom field values by entity kind and id */
 	private array $customFields = [];
+	/** @var array<string, array<int, int>> this app's module field values by "key|entityKind" and entity id */
+	private array $moduleFields = [];
 	private HoursService $hours;
 	private RunRepository $repository;
 
@@ -112,7 +115,7 @@ final class RevenueRunServiceTest extends DatabaseTestCase {
 	}
 
 	private function finance(): FinanceApi {
-		$finance = $this->createStub(FinanceApi::class);
+		$finance = $this->createStub(ModuleFieldsFinanceApi::class);
 		$finance->method('categoryTree')->willReturnCallback(function (): array {
 			$categories = [];
 			foreach (C::categories() + $this->extraCategories as $id => $c) {
@@ -138,6 +141,8 @@ final class RevenueRunServiceTest extends DatabaseTestCase {
 		$finance->method('customFieldValues')->willReturnCallback(fn (int $space, string $module, string $kind,
 			array $ids): array => array_intersect_key($this->customFields[$kind] ?? [], array_flip($ids)));
 		$finance->method('contactsByTaxIds')->willReturn(['contacts' => []]);
+		$finance->method('moduleFieldValues')->willReturnCallback(fn (int $space, string $module, string $key,
+			string $kind, array $ids): array => array_intersect_key($this->moduleFields[$key . '|' . $kind] ?? [], array_flip($ids)));
 		return $finance;
 	}
 
@@ -996,27 +1001,23 @@ final class RevenueRunServiceTest extends DatabaseTestCase {
 		self::assertSame('calculated', $service->get(self::SPACE, $id)['run']['status']);
 	}
 
-	public function testACoreWithTheAttributionButNoneSetKeepsThePinnedHash(): void {
+	public function testDocumentLinesWithoutAttributedCustomersKeepThePinnedHash(): void {
 		foreach ($this->documents as &$document) {
-			$document['attributedContactId'] = null;
-			$document['lines'] = [['lineNo' => 1, 'totalMinor' => $document['totalMinor'], 'attributedContactId' => null]];
+			$document['lines'] = [['id' => 10 * $document['id'], 'lineNo' => 1, 'totalMinor' => $document['totalMinor']]];
 		}
 		unset($document);
-		foreach ($this->events as &$event) {
-			$event['attributedContactId'] = null;
-		}
-		unset($event);
 		$run = $this->service()->calculate(self::SPACE, self::WORKED, 'x')['run'];
 		self::assertSame(self::PINS['base'][0], $run['run']['inputHash']);
 	}
 
-	public function testNativeAttributedCustomersComeBeforeTheCustomFieldsAndSplitDocuments(): void {
+	public function testAttributedCustomersComeBeforeTheCustomFieldsAndSplitDocuments(): void {
 		// Invoice 1 (20000.00, contact 300): line 2 (8000.00) attributed to the customer that had no income.
-		$this->documents[0]['attributedContactId'] = null;
-		$this->documents[0]['lines'] = [['lineNo' => 1, 'totalMinor' => 1200000, 'attributedContactId' => null],
-			['lineNo' => 2, 'totalMinor' => 800000, 'attributedContactId' => self::NO_INCOME_CUSTOMER]];
-		// Income journal 5 attributed to the customer natively; its unmapped legacy sector customer is not used.
-		$this->events[] = ['attributedContactId' => C::CUSTOMER] + C::event('journal:5', '2026-04-14', 'in', 40000, null, C::SERVICES);
+		$this->documents[0]['lines'] = [['id' => 11, 'lineNo' => 1, 'totalMinor' => 1200000],
+			['id' => 12, 'lineNo' => 2, 'totalMinor' => 800000]];
+		$this->moduleFields['attributed_revenue_customer|invoice_line'] = [12 => self::NO_INCOME_CUSTOMER];
+		// Income journal 5 attributed to the customer; its unmapped legacy sector customer is not used.
+		$this->events[] = C::event('journal:5', '2026-04-14', 'in', 40000, null, C::SERVICES);
+		$this->moduleFields['attributed_customer|journal'] = [5 => C::CUSTOMER];
 		$this->customFields['journal'] = [5 => ['customer_cnpj' => '11222333000181', 'sector' => 'east']];
 		$run = $this->service()->calculate(self::SPACE, self::WORKED, 'synthetic-manager')['run'];
 		self::assertSame('calculated', $run['run']['status'], json_encode($run['run']['blockers']));

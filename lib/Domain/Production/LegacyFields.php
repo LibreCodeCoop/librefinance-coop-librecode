@@ -20,9 +20,10 @@ use OCA\LibreFinanceCoopLibreCode\Domain\Member\Competence;
  * custom fields".
  *
  * Precedence, per field: an explicit module override (lfcp_overrides) wins;
- * for the customer, then the entry's native attributed customer
- * (SOURCE_ATTRIBUTED: LibreFinance's attributedContactId, which replaces the
- * customer_cnpj and sector fields once they are migrated); else the entry's
+ * for the customer, then the entry's attributed customer (SOURCE_ATTRIBUTED:
+ * this app's module fields on the core records, see ModuleFieldsListener,
+ * which replace the customer_cnpj and sector fields once they are moved);
+ * else the entry's
  * own custom field value; else, for a payment of a document,
  * the document's custom field value (a payment inherits its document's
  * fields, as the legacy counts a document's payments by the document's
@@ -35,8 +36,8 @@ use OCA\LibreFinanceCoopLibreCode\Domain\Member\Competence;
  * applied adjustment carries its source
  * (SOURCE_OVERRIDE, SOURCE_CUSTOM_FIELD or SOURCE_DOCUMENT_CUSTOM_FIELD; a
  * customer resolved through the workspace's sector contacts
- * SOURCE_SECTOR_MAPPING or SOURCE_DOCUMENT_SECTOR_MAPPING; the native
- * attributed customer SOURCE_ATTRIBUTED, the share of a document whose lines
+ * SOURCE_SECTOR_MAPPING or SOURCE_DOCUMENT_SECTOR_MAPPING; the attributed
+ * customer SOURCE_ATTRIBUTED, the share of a document whose lines
  * name another customer SOURCE_ATTRIBUTED_LINE), so the
  * calculation memory shows where it came from. A custom field `ignore`
  * is kept even when the explicit override only acknowledges a duplicate
@@ -77,8 +78,8 @@ final class LegacyFields {
 	/** A document payment's customer inherited from the document's customer_cnpj + sector, through the sector contacts. */
 	public const SOURCE_DOCUMENT_SECTOR_MAPPING = 'document_sector_mapping';
 	/**
-	 * The entry's native attributed customer in LibreFinance (attributedContactId of a document, or of a
-	 * cash event: its document's, else its movement's). Below an explicit override, above every custom field.
+	 * The entry's attributed customer, a module field of this app (attributedCustomerId of a document, or of
+	 * a cash event: its document's, else its movement's). Below an explicit override, above every custom field.
 	 */
 	public const SOURCE_ATTRIBUTED = 'attributed_customer';
 	/**

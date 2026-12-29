@@ -100,28 +100,6 @@ lines all inherit count as before (same lines, same input hash). Lines
 whose totals cannot be shared (negative share or no positive total) block
 (`line_attribution_unsplittable`).
 
-### Moving the native attribution (transitional)
-
-LibreFinance versions before module fields kept the attributed customer in
-columns of their own. Until they are dropped, copy them into this app's
-fields once per workspace, before recalculating, as a manager of the
-workspace:
-
-```
-occ librefinance-coop-librecode:module-fields:copy-from-core <spaceId> <user>          # dry run
-occ librefinance-coop-librecode:module-fields:copy-from-core <spaceId> <user> --apply
-```
-
-Per kind (bill, invoice, their lines, journal, contact) and field it prints
-the native values, those to copy, those already the same and the conflicts
-(a module field that names another customer is never changed). A journal
-goes to the field of its direction: outgoing to `attributed_customer`,
-incoming to `attributed_revenue_customer`; one with neither (a transfer
-between own accounts, or no bank legs) is listed as refused in the row
-`journal unclassified`, with the reason, also in a dry run. With `--apply`
-it also prints how many were written and each record LibreFinance refused;
-any refusal makes the command fail. Running it again copies nothing twice.
-
 ## Taking over from the module
 
 Before this app, the module kept the overrides and the sector contacts

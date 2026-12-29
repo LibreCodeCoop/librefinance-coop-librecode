@@ -18,6 +18,9 @@ use OCP\IDBConnection;
  * does not list for a whole workspace. Read-only.
  */
 class NativeAttributionReader {
+	/** Journal ids per IN list. */
+	private const CHUNK = 500;
+
 	public function __construct(
 		private IDBConnection $db,
 	) {
@@ -63,6 +66,49 @@ class NativeAttributionReader {
 			ksort($values);
 		}
 		unset($values);
+		return $out;
+	}
+
+	/**
+	 * The direction of journals of one workspace as LibreFinance decides
+	 * where a journal module field applies: the sum of its postings on bank
+	 * accounts negative is an outflow (out), positive an inflow (in); bank
+	 * legs netting to zero (a transfer between own accounts) give
+	 * no_direction, a journal without bank legs no_bank_legs.
+	 *
+	 * @param list<int> $journalIds
+	 * @return array<int, 'out'|'in'|'no_direction'|'no_bank_legs'> by journal id
+	 */
+	public function journalDirections(int $spaceId, array $journalIds): array {
+		$bank = [];
+		foreach ($this->rows('lf_accounts', ['id', 'is_bank'], $spaceId) as $row) {
+			if (in_array($row['is_bank'], [true, 1, '1', 't', 'true'], true)) {
+				$bank[(int)$row['id']] = true;
+			}
+		}
+		$sums = [];
+		foreach (array_chunk($journalIds, self::CHUNK) as $chunk) {
+			$q = $this->db->getQueryBuilder();
+			$q->select('journal_id', 'account_id', 'amount_minor')->from('lf_postings')
+				->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+				->andWhere($q->expr()->in('journal_id', $q->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
+			foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+				if (isset($bank[(int)$row['account_id']])) {
+					$journal = (int)$row['journal_id'];
+					$sums[$journal] = ($sums[$journal] ?? 0) + (int)$row['amount_minor'];
+				}
+			}
+		}
+		$out = [];
+		foreach ($journalIds as $id) {
+			$sum = $sums[$id] ?? null;
+			$out[$id] = match (true) {
+				$sum === null => 'no_bank_legs',
+				$sum < 0 => 'out',
+				$sum > 0 => 'in',
+				default => 'no_direction',
+			};
+		}
 		return $out;
 	}
 

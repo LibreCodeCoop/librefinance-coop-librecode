@@ -19,17 +19,30 @@ use OCA\LibreFinanceCooperativeProduction\PublicAPI\ProductionContexts;
  * calculation reads them. A module field that already has a value is never
  * changed: the same value is already_same, another one a conflict. A dry run
  * writes nothing; running it again copies nothing twice.
+ *
+ * The native journal attribution applied in any direction; the module
+ * fields do not: an outgoing movement takes COST_CUSTOMER, an incoming one
+ * REVENUE_CUSTOMER. Each journal goes to the field of its direction
+ * (NativeAttributionReader::journalDirections, as LibreFinance decides it);
+ * a journal with neither (a transfer between own accounts, no bank legs) is
+ * refused in its own row, with the reason, in a dry run too.
  */
 class ModuleFieldCopy {
 	/** Module field of each entity kind. */
 	public const KEYS = [
 		'bill' => ModuleFieldsListener::COST_CUSTOMER,
 		'bill_line' => ModuleFieldsListener::COST_CUSTOMER,
-		'journal' => ModuleFieldsListener::COST_CUSTOMER,
 		'invoice' => ModuleFieldsListener::REVENUE_CUSTOMER,
 		'invoice_line' => ModuleFieldsListener::REVENUE_CUSTOMER,
 		'contact' => ModuleFieldsListener::SUPPLIER_DEFAULT,
 	];
+	/** Module field of a journal by its direction. */
+	public const JOURNAL_KEYS = [
+		'out' => ModuleFieldsListener::COST_CUSTOMER,
+		'in' => ModuleFieldsListener::REVENUE_CUSTOMER,
+	];
+	/** Key of the report row of the journals that take neither field. */
+	public const UNCLASSIFIED = 'unclassified';
 	/** Ids per FinanceApi call (its DOCUMENTS_MAX_IDS). */
 	private const CHUNK = 500;
 
@@ -40,10 +53,12 @@ class ModuleFieldCopy {
 	}
 
 	/**
-	 * Per entity kind: the native values, those to copy, already the same,
-	 * conflicts (ids whose module field names another contact) and, when
-	 * applied, how many were written and the refusals by id (the core's
-	 * error code, for example a movement that is not an outflow).
+	 * Per entity kind and module field (journals: one row per direction,
+	 * plus UNCLASSIFIED when some have none): the native values, those to
+	 * copy, already the same, conflicts (ids whose module field names another
+	 * contact) and the refusals by id: when applied, the core's error code;
+	 * on UNCLASSIFIED, always, journal_transfer_between_own_accounts or
+	 * journal_without_bank_legs.
 	 *
 	 * @return list<array{kind: string, key: string, native: int, toCopy: int, alreadySame: int,
 	 *     conflicts: list<int>, written: int, refused: array<int, string>}>
@@ -53,8 +68,12 @@ class ModuleFieldCopy {
 		$finance = $context->finance();
 		$appId = $context->appId();
 		$report = [];
-		foreach ($this->native->values($spaceId) as $kind => $native) {
-			$key = self::KEYS[$kind];
+		foreach ($this->groups($spaceId) as [$kind, $key, $native]) {
+			if ($key === self::UNCLASSIFIED) {
+				$report[] = ['kind' => $kind, 'key' => $key, 'native' => count($native), 'toCopy' => 0, 'alreadySame' => 0,
+					'conflicts' => [], 'written' => 0, 'refused' => $native];
+				continue;
+			}
 			$module = [];
 			foreach (array_chunk(array_keys($native), self::CHUNK) as $chunk) {
 				$module += $finance->moduleFieldValues($spaceId, $appId, $key, $kind, $chunk);
@@ -81,6 +100,37 @@ class ModuleFieldCopy {
 			$report[] = $row;
 		}
 		return $report;
+	}
+
+	/**
+	 * The native values grouped by kind and module field: journals by
+	 * direction, those without one under UNCLASSIFIED with their reason.
+	 *
+	 * @return list<array{string, string, array<int, int|string>}> kind, key, values by entity id
+	 */
+	private function groups(int $spaceId): array {
+		$groups = [];
+		foreach ($this->native->values($spaceId) as $kind => $native) {
+			if ($kind !== 'journal') {
+				$groups[] = [$kind, self::KEYS[$kind], $native];
+				continue;
+			}
+			$byKey = array_fill_keys([...array_values(self::JOURNAL_KEYS), self::UNCLASSIFIED], []);
+			foreach ($this->native->journalDirections($spaceId, array_keys($native)) as $id => $direction) {
+				if (isset(self::JOURNAL_KEYS[$direction])) {
+					$byKey[self::JOURNAL_KEYS[$direction]][$id] = $native[$id];
+				} else {
+					$byKey[self::UNCLASSIFIED][$id] = $direction === 'no_direction'
+						? 'journal_transfer_between_own_accounts' : 'journal_without_bank_legs';
+				}
+			}
+			foreach ($byKey as $key => $values) {
+				if ($key !== self::UNCLASSIFIED || $values !== []) {
+					$groups[] = [$kind, $key, $values];
+				}
+			}
+		}
+		return $groups;
 	}
 
 	/**

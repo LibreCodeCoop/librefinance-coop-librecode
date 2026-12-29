@@ -22,6 +22,9 @@ use Symfony\Component\Console\Output\OutputInterface;
  * attributed customers into this app's module fields of one workspace, as
  * the given user (a manager of the workspace with the production module).
  * Dry run unless --apply; never changes a module field that has a value.
+ * Journals go to the field of their direction; one with none (a transfer
+ * between own accounts, no bank legs) is listed as refused, in a dry run
+ * too. Any refusal makes the command fail.
  */
 final class CopyModuleFieldsFromCore extends Command {
 	public function __construct(
@@ -69,15 +72,16 @@ final class CopyModuleFieldsFromCore extends Command {
 		foreach ($report as $row) {
 			$output->writeln(sprintf('%-13s %-28s %7d %8d %13d %9d %8s %8s', $row['kind'], $row['key'], $row['native'],
 				$row['toCopy'], $row['alreadySame'], count($row['conflicts']), $apply ? (string)$row['written'] : '-',
-				$apply ? (string)count($row['refused']) : '-'));
+				$apply || $row['refused'] !== [] ? (string)count($row['refused']) : '-'));
 		}
 		foreach ($report as $row) {
 			if ($row['conflicts'] !== []) {
-				$output->writeln(sprintf('%s conflicts (module field kept): %s', $row['kind'], implode(', ', $row['conflicts'])));
+				$output->writeln(sprintf('%s %s conflicts (module field kept): %s', $row['kind'], $row['key'],
+					implode(', ', $row['conflicts'])));
 			}
 			foreach ($row['refused'] as $id => $code) {
 				$failed = true;
-				$output->writeln(sprintf('%s %d refused: %s', $row['kind'], $id, $code));
+				$output->writeln(sprintf('%s %d refused (%s): %s', $row['kind'], $id, $row['key'], $code));
 			}
 		}
 		return $failed ? self::FAILURE : self::SUCCESS;

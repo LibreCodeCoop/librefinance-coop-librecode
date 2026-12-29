@@ -50,17 +50,38 @@ checked against approved runs: a change only affects runs calculated after it.
 
 ## Attributed customer
 
-On a LibreFinance with the native attributed customer (`attributedContactId`
-of bills, invoices, their lines and movements), it is the customer whose
-cost or revenue the entry is: below an explicit override of this app, above
-the legacy `customer_cnpj` and `sector` custom fields, which are only read
-while they exist (calculation memory source `attributed_customer`). A
-document's payments take the document's customer; a payment of a document
-without any attribution (neither the document nor a line) and without an
-explicit customer takes its movement's attributed customer, so a
-document's payments of different customers count one input line each
-(`document:<id>#<contact id>`). Older LibreFinance versions keep reading
-the custom fields alone.
+This app adds its own fields to the LibreFinance records (core module
+fields, in the section "Cooperative production (LibreCode)" of forms and
+details, each with an explanation behind a "(?)"):
+
+- *Customer who originated the cost* (`attributed_customer`) on bills,
+  their items and outgoing movements: a cost incurred for a specific
+  customer, deducted from that customer's revenue before production is
+  divided among the members. Empty for the cooperative's own costs.
+- *Customer this revenue belongs to* (`attributed_revenue_customer`) on
+  sales invoices, their items and incoming movements: a sale made for
+  another customer than the invoice's, or the customer of a receipt without
+  an invoice.
+
+A movement takes one of the two customer fields, by its direction as
+LibreFinance decides it (bank-side sum negative: outgoing; positive:
+incoming); a transfer between own accounts takes neither.
+- *Default customer of this supplier's costs* (`default_attributed_customer`)
+  on contacts: new bills of the supplier start with it.
+
+The fields belong to this app (listed only while it is enabled) and the
+production module reads and writes their values (the id this app reads the
+core with). Their values change
+neither balances nor accounting.
+
+The attributed customer is the customer whose cost or revenue the entry
+is: below an explicit override of this app, above the legacy
+`customer_cnpj` and `sector` custom fields, which are only read while they
+exist (calculation memory source `attributed_customer`). A document's
+payments take the document's customer; a payment of a document without any
+attribution (neither the document nor an item) and without an explicit
+customer takes its movement's, so a document's payments of different
+customers count one input line each (`document:<id>#<contact id>`).
 
 A bill or invoice whose lines name different customers (a line without one
 takes the document's) is split: each customer counts the share of the
@@ -79,10 +100,27 @@ lines all inherit count as before (same lines, same input hash). Lines
 whose totals cannot be shared (negative share or no positive total) block
 (`line_attribution_unsplittable`).
 
-`occ librefinance:attributed-customer:migrate-legacy` (LibreFinance) moves
-the custom fields to the attributed customer; this app answers its sector
-lookups with its sector contacts, so the migrated entries keep the
-customer the calculation gave them.
+### Moving the native attribution (transitional)
+
+LibreFinance versions before module fields kept the attributed customer in
+columns of their own. Until they are dropped, copy them into this app's
+fields once per workspace, before recalculating, as a manager of the
+workspace:
+
+```
+occ librefinance-coop-librecode:module-fields:copy-from-core <spaceId> <user>          # dry run
+occ librefinance-coop-librecode:module-fields:copy-from-core <spaceId> <user> --apply
+```
+
+Per kind (bill, invoice, their lines, journal, contact) and field it prints
+the native values, those to copy, those already the same and the conflicts
+(a module field that names another customer is never changed). A journal
+goes to the field of its direction: outgoing to `attributed_customer`,
+incoming to `attributed_revenue_customer`; one with neither (a transfer
+between own accounts, or no bank legs) is listed as refused in the row
+`journal unclassified`, with the reason, also in a dry run. With `--apply`
+it also prints how many were written and each record LibreFinance refused;
+any refusal makes the command fail. Running it again copies nothing twice.
 
 ## Taking over from the module
 

@@ -36,14 +36,15 @@ use OCA\LibreFinanceCoopLibreCode\Domain\Calculation\Decimal;
  * silently dropped money.
  *
  * A bill or invoice whose lines carry different attributed customers
- * (FinanceApi::documents line attributedContactId, else the document's) is
+ * (a line's attributedCustomerId, else the document's: the module fields
+ * RevenueDistributionModel adds to the core documents) is
  * split: its customer receipts and customer costs (its payments of the
  * month, or the document by its competence) count one part per customer,
  * in proportion to the lines' totals (splitByLines). Documents whose lines
  * all inherit count as before, line for line. A payment of a document
  * without any attribution of its own and without an explicit customer
  * counts for the cash event's attributed customer (paymentCustomer): the
- * core's precedence is the document's attribution, else the journal's.
+ * document's attribution, else the movement's.
  */
 final class InputClassifier {
 	public const KIND_RECEIPT = 'receipt';
@@ -626,12 +627,11 @@ final class InputClassifier {
 	}
 
 	/**
-	 * A document payment's own customer: the cash event's native attributed
-	 * customer (source attributed_customer: FinanceApi::cashEvents, the
-	 * document's, else the movement's) when the document has no attribution
-	 * of its own (neither the document nor any of its lines names a customer)
-	 * and no explicit override of its customer. The core's precedence for a
-	 * cash event is the document's attribution, else the journal's. Null:
+	 * A document payment's own customer: the cash event's attributed
+	 * customer (source attributed_customer: the document's, else the
+	 * movement's) when the document has no attribution of its own (neither
+	 * the document nor any of its lines names a customer) and no explicit
+	 * override of its customer. Null:
 	 * the payment counts for the document's customer, as without
 	 * attributions (also when the event's customer is the document's).
 	 *
@@ -649,11 +649,11 @@ final class InputClassifier {
 			[null, LegacyFields::SOURCE_OVERRIDE, LegacyFields::SOURCE_ATTRIBUTED], true)) {
 			return null;
 		}
-		if (($document['attributedContactId'] ?? null) !== null) {
+		if (($document['attributedCustomerId'] ?? null) !== null) {
 			return null;
 		}
 		foreach ($document['lines'] ?? [] as $line) {
-			if (($line['attributedContactId'] ?? null) !== null) {
+			if (($line['attributedCustomerId'] ?? null) !== null) {
 				return null;
 			}
 		}
@@ -763,11 +763,11 @@ final class InputClassifier {
 
 	/**
 	 * The effective attributed customer groups of a document's lines (a
-	 * line's attributedContactId, else the document's; null: the document's
+	 * line's attributedCustomerId, else the document's; null: the document's
 	 * customer as without attribution), with each group's weight (the sum of
 	 * its lines' totalMinor) and line numbers, in line order of first
-	 * appearance. Null when the document is not split: unknown, read from a
-	 * core without line attribution, fewer than two groups, or its customer
+	 * appearance. Null when the document is not split: unknown, without the
+	 * attributions filled in, fewer than two groups, or its customer
 	 * set by an explicit override (the person chose the customer of the
 	 * whole document).
 	 *
@@ -776,7 +776,7 @@ final class InputClassifier {
 	 */
 	private function lineGroups(int $documentId): ?array {
 		$document = $this->documentsById[$documentId] ?? null;
-		if ($document === null || !array_key_exists('attributedContactId', $document)) {
+		if ($document === null || !array_key_exists('attributedCustomerId', $document)) {
 			return null;
 		}
 		$override = $this->override('document:' . $documentId);
@@ -784,10 +784,10 @@ final class InputClassifier {
 			&& in_array($override['sources']['customerContactId'] ?? null, [null, LegacyFields::SOURCE_OVERRIDE], true)) {
 			return null;
 		}
-		$documentContact = $document['attributedContactId'] === null ? null : (int)$document['attributedContactId'];
+		$documentContact = $document['attributedCustomerId'] === null ? null : (int)$document['attributedCustomerId'];
 		$groups = [];
 		foreach ($document['lines'] ?? [] as $i => $line) {
-			$own = ($line['attributedContactId'] ?? null) === null ? null : (int)$line['attributedContactId'];
+			$own = ($line['attributedCustomerId'] ?? null) === null ? null : (int)$line['attributedCustomerId'];
 			$contact = $own ?? $documentContact;
 			$key = $contact === null ? '' : (string)$contact;
 			$groups[$key] ??= ['contactId' => $contact, 'weight' => 0, 'lines' => [], 'own' => true];

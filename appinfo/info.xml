@@ -25,4 +25,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       <step>OCA\LibreFinanceCoopLibreCode\Migration\CopyFromProductionModule</step>
     </install>
   </repair-steps>
+  <commands>
+    <command>OCA\LibreFinanceCoopLibreCode\Command\CopyModuleFieldsFromCore</command>
+  </commands>
 </info>

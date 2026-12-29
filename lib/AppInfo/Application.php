@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinanceCoopLibreCode\AppInfo;
 
 use OCA\LibreFinanceCoopLibreCode\Listener\ContactsMergedListener;
+use OCA\LibreFinanceCoopLibreCode\Listener\ModuleFieldsListener;
 use OCA\LibreFinanceCoopLibreCode\Listener\ProvidersListener;
 use OCA\LibreFinanceCooperativeProduction\PublicAPI\RegisterProductionProvidersEvent;
 use OCP\AppFramework\App;
@@ -28,6 +29,8 @@ final class Application extends App implements IBootstrap {
 		$context->registerEventListener(RegisterProductionProvidersEvent::class, ProvidersListener::class);
 		// Records of contacts that LibreFinance merges follow the kept contact (a core without the event never dispatches it).
 		$context->registerEventListener('OCA\\LibreFinance\\PublicAPI\\ContactsMergedEvent', ContactsMergedListener::class);
+		// The customer fields of the calculation, added to the core records (a core without module fields never dispatches it).
+		$context->registerEventListener('OCA\\LibreFinance\\PublicAPI\\RegisterModuleFieldsEvent', ModuleFieldsListener::class);
 	}
 
 	public function boot(IBootContext $context): void {

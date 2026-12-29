@@ -11,3 +11,5 @@ require_once __DIR__ . '/../vendor/autoload.php';
 $module = __DIR__ . '/../vendor/librecodecoop/librefinance-cooperative-production/tests/stubs';
 require_once $module . '/ocp-http-client.php';
 require_once $module . '/ocp-db.php';
+// Core interfaces this app uses, absent from the module's stand-ins.
+require_once __DIR__ . '/stubs/module-fields.php';

@@ -19,9 +19,11 @@ use OCP\L10N\IFactory;
  * Adds to the LibreFinance records the fields only the LibreCode calculation
  * needs (core module fields, RegisterModuleFieldsEvent): the customer that
  * originated a cost (bills, their items and outgoing movements), the
- * customer a sale's revenue belongs to (sales invoices and their items) and
- * a supplier's default for its new bills. Core shows them in a section of
- * their own; the calculation reads them (RevenueDistributionModel).
+ * customer a revenue belongs to (sales invoices, their items and incoming
+ * movements) and a supplier's default for its new bills. A movement takes
+ * at most one of the two customer fields, by its direction. Core shows them
+ * in a section of their own; the calculation reads them
+ * (RevenueDistributionModel).
  *
  * The fields belong to this app (listed only while it is enabled) and are
  * handled by the production module (moduleId: the id this app reads the core
@@ -33,7 +35,7 @@ use OCP\L10N\IFactory;
 final class ModuleFieldsListener implements IEventListener {
 	/** The customer that originated a cost: bill, bill item, outgoing movement. */
 	public const COST_CUSTOMER = 'attributed_customer';
-	/** The customer a sale's revenue belongs to: sales invoice and its items. */
+	/** The customer a revenue belongs to: sales invoice, its items, incoming movement. */
 	public const REVENUE_CUSTOMER = 'attributed_revenue_customer';
 	/** A supplier's default for COST_CUSTOMER on its new bills. */
 	public const SUPPLIER_DEFAULT = 'default_attributed_customer';
@@ -59,10 +61,11 @@ final class ModuleFieldsListener implements IEventListener {
 			sectionLabel: $section, appliesTo: ['journal' => 'outflow'],
 			defaultFrom: ['entity' => 'contact', 'key' => self::SUPPLIER_DEFAULT], sortOrder: 10, moduleId: self::MODULE));
 		$event->register(new ModuleFieldDescriptor(
-			appId: Application::APP_ID, key: self::REVENUE_CUSTOMER, entityKinds: ['invoice', 'invoice_line'],
+			appId: Application::APP_ID, key: self::REVENUE_CUSTOMER,
+			entityKinds: ['invoice', 'invoice_line', 'journal'],
 			type: 'contact', label: $l->t('Customer this revenue belongs to'),
-			help: $l->t('Use it when this sale was made for another customer than the invoice\'s. The cooperative production calculation counts the revenue for that customer. Leave empty to count it for the invoice\'s customer. It does not change balances or accounting.'),
-			sectionLabel: $section, sortOrder: 20, moduleId: self::MODULE));
+			help: $l->t('Use it when this revenue belongs to another customer than the invoice\'s, or on a receipt without an invoice: the production calculation counts it for that customer. Leave empty for the invoice\'s customer. Does not change balances or accounting.'),
+			sectionLabel: $section, appliesTo: ['journal' => 'inflow'], sortOrder: 20, moduleId: self::MODULE));
 		$event->register(new ModuleFieldDescriptor(
 			appId: Application::APP_ID, key: self::SUPPLIER_DEFAULT, entityKinds: ['contact'],
 			type: 'contact', label: $l->t('Default customer of this supplier\'s costs'),

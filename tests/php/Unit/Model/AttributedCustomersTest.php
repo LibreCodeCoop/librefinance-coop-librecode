@@ -66,6 +66,8 @@ final class AttributedCustomersTest extends TestCase {
 			'attributed_customer|bill_line' => [12 => 402],
 			'attributed_revenue_customer|invoice_line' => [21 => 403],
 			'attributed_customer|journal' => [10 => 499, 30 => 405, 40 => 406],
+			// An incoming movement without a document carries the revenue field.
+			'attributed_revenue_customer|journal' => [50 => 407],
 		];
 		$documents = [
 			1 => self::withLines(C::document(1, 'bill', C::COSTS, '2026-04-30', 1000, 0), [[11, 600], [12, 400]]),
@@ -78,6 +80,7 @@ final class AttributedCustomersTest extends TestCase {
 			C::event('alloc:20', '2026-04-11', 'in', 2000, 2, C::SERVICES),
 			C::event('alloc:30', '2026-04-12', 'out', 500, 3, C::COSTS),
 			C::event('journal:40', '2026-04-13', 'out', 90, null, C::COSTS),
+			C::event('journal:50', '2026-04-14', 'in', 80, null, C::SERVICES),
 		];
 		RevenueDistributionModel::withAttributedCustomers($this->context(), $events, $documents, $due, $this->blockers);
 
@@ -87,13 +90,14 @@ final class AttributedCustomersTest extends TestCase {
 		self::assertNull($due[0]['attributedCustomerId']);
 		self::assertSame([null], array_column($due[0]['lines'], 'attributedCustomerId'));
 		// The document's value wins over its movement's; else the movement's.
-		self::assertSame([401, null, 405, 406], array_column($events, 'attributedCustomerId'));
+		self::assertSame([401, null, 405, 406, 407], array_column($events, 'attributedCustomerId'));
 		self::assertSame([
 			['attributed_customer', 'bill', [1, 3, 4]],
 			['attributed_revenue_customer', 'invoice', [2]],
 			['attributed_customer', 'bill_line', [11, 12, 31, 41]],
 			['attributed_revenue_customer', 'invoice_line', [21]],
-			['attributed_customer', 'journal', [10, 20, 30, 40]],
+			['attributed_customer', 'journal', [10, 20, 30, 40, 50]],
+			['attributed_revenue_customer', 'journal', [10, 20, 30, 40, 50]],
 		], $this->reads);
 		self::assertSame([], $this->blockers);
 	}

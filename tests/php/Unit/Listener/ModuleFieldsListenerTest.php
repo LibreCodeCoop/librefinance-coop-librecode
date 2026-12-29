@@ -87,10 +87,13 @@ final class ModuleFieldsListenerTest extends TestCase {
 		self::assertStringContainsString('o desconta da receita desse cliente', $cost->help);
 
 		$revenue = $fields['attributed_revenue_customer'];
-		self::assertSame(['invoice', 'invoice_line'], $revenue->entityKinds);
+		self::assertSame(['invoice', 'invoice_line', 'journal'], $revenue->entityKinds);
+		// An outgoing movement takes the cost's customer, an incoming one the revenue's: never both.
+		self::assertSame('inflow', $revenue->scopeFor('journal'));
 		// A sales invoice never takes a supplier's default.
 		self::assertNull($revenue->defaultFor('invoice'));
 		self::assertSame('Cliente a quem esta receita pertence', $revenue->label);
+		self::assertStringContainsString('num recebimento sem fatura', $revenue->help);
 
 		$default = $fields['default_attributed_customer'];
 		self::assertSame(['contact'], $default->entityKinds);

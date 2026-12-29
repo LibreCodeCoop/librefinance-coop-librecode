@@ -1031,9 +1031,10 @@ final class RevenueRunServiceTest extends DatabaseTestCase {
 		$this->documents[0]['lines'] = [['id' => 11, 'lineNo' => 1, 'totalMinor' => 1200000],
 			['id' => 12, 'lineNo' => 2, 'totalMinor' => 800000]];
 		$this->moduleFields['attributed_revenue_customer|invoice_line'] = [12 => self::NO_INCOME_CUSTOMER];
-		// Income journal 5 attributed to the customer; its unmapped legacy sector customer is not used.
+		// Income journal 5 attributed to the customer (the revenue field of an incoming movement);
+		// its unmapped legacy sector customer is not used.
 		$this->events[] = C::event('journal:5', '2026-04-14', 'in', 40000, null, C::SERVICES);
-		$this->moduleFields['attributed_customer|journal'] = [5 => C::CUSTOMER];
+		$this->moduleFields['attributed_revenue_customer|journal'] = [5 => C::CUSTOMER];
 		$this->customFields['journal'] = [5 => ['customer_cnpj' => '11222333000181', 'sector' => 'east']];
 		$run = $this->service()->calculate(self::SPACE, self::WORKED, 'synthetic-manager')['run'];
 		self::assertSame('calculated', $run['run']['status'], json_encode($run['run']['blockers']));

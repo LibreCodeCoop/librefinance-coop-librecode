@@ -537,10 +537,11 @@ final class RevenueDistributionModel implements ProductionModel {
 	 * window: of each bill (COST_CUSTOMER) and sales invoice
 	 * (REVENUE_CUSTOMER), of each of their lines (by the line's id; a line's
 	 * own value overrides the document's in the classifier) and of each cash
-	 * event: its document's, else its movement's (COST_CUSTOMER of the
-	 * journal). A field the workspace does not have for a kind it reads adds
-	 * the blocker module_field_missing ("<key>:<kind>"): the run never
-	 * computes as if no entry were attributed.
+	 * event: its document's, else its movement's (COST_CUSTOMER of an
+	 * outgoing journal, REVENUE_CUSTOMER of an incoming one). A field the
+	 * workspace does not have for a kind it reads adds the blocker
+	 * module_field_missing ("<key>:<kind>"): the run never computes as if no
+	 * entry were attributed.
 	 *
 	 * @param list<array<string, mixed>> $events
 	 * @param array<int, array<string, mixed>> $documents by id
@@ -574,7 +575,16 @@ final class RevenueDistributionModel implements ProductionModel {
 		}
 		$values = [];
 		foreach ($ids as $entityKind => $set) {
-			$key = $keyOf[explode('_', $entityKind)[0]] ?? ModuleFieldsListener::COST_CUSTOMER;
+			if ($entityKind === 'journal') {
+				// An outgoing movement carries COST_CUSTOMER, an incoming one
+				// REVENUE_CUSTOMER (each journal takes at most one of them).
+				$values['journal'] = self::moduleFieldValues($context, ModuleFieldsListener::COST_CUSTOMER, 'journal',
+					array_keys($set), $blockers)
+					+ self::moduleFieldValues($context, ModuleFieldsListener::REVENUE_CUSTOMER, 'journal',
+						array_keys($set), $blockers);
+				continue;
+			}
+			$key = $keyOf[explode('_', $entityKind)[0]];
 			$values[$entityKind] = self::moduleFieldValues($context, $key, $entityKind, array_keys($set), $blockers);
 		}
 		$fill = static function (array $document) use ($values, $keyOf): array {

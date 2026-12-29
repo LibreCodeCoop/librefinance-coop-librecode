@@ -59,8 +59,13 @@ details, each with an explanation behind a "(?)"):
   customer, deducted from that customer's revenue before production is
   divided among the members. Empty for the cooperative's own costs.
 - *Customer this revenue belongs to* (`attributed_revenue_customer`) on
-  sales invoices and their items: a sale made for another customer than
-  the invoice's.
+  sales invoices, their items and incoming movements: a sale made for
+  another customer than the invoice's, or the customer of a receipt without
+  an invoice.
+
+A movement takes one of the two customer fields, by its direction as
+LibreFinance decides it (bank-side sum negative: outgoing; positive:
+incoming); a transfer between own accounts takes neither.
 - *Default customer of this supplier's costs* (`default_attributed_customer`)
   on contacts: new bills of the supplier start with it.
 

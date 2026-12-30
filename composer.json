@@ -8,7 +8,7 @@
   },
   "require-dev": {
     "librecodecoop/librefinance-cooperative-production": "dev-main",
-    "phpunit/phpunit": "^11.5"
+    "phpunit/phpunit": "^13.0"
   },
   "repositories": [
     {
